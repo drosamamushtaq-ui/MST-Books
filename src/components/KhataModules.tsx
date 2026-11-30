@@ -1,0 +1,1274 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  CreditCard,
+  Download,
+  Minus,
+  Package,
+  Plus,
+  QrCode,
+  Receipt,
+  Search,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
+import type {
+  AccountBalance,
+  BusinessProfile,
+  CashbookEntry,
+  ExpenseEntry,
+  StaffMember,
+  StaffPayment,
+  StockItem,
+} from '../types/accounting.ts';
+import { formatKhataDate, formatRs } from '../utils/format.ts';
+import { downloadCashbookPdf, downloadStockPdf } from '../utils/pdfReports.ts';
+
+// ---------------- CASHBOOK ----------------
+interface CashbookViewProps {
+  profile: BusinessProfile;
+  entries: CashbookEntry[];
+  accounts: AccountBalance[];
+  onBackHome: () => void;
+  onAddEntry: (payload: {
+    direction: 'IN' | 'OUT';
+    amount: number;
+    category: string;
+    payment_mode: 'CASH' | 'BANK' | 'QR' | 'POS';
+    account_code: string;
+    memo: string;
+    entry_date: string;
+  }) => Promise<void>;
+}
+
+export const CashbookView: React.FC<CashbookViewProps> = ({
+  profile,
+  entries,
+  accounts,
+  onBackHome,
+  onAddEntry,
+}) => {
+  const [modalDir, setModalDir] = useState<'IN' | 'OUT' | null>(null);
+  const [amount, setAmount] = useState('');
+  const [category, setCategory] = useState('');
+  const [payMode, setPayMode] = useState<'CASH' | 'BANK' | 'QR' | 'POS'>('CASH');
+  const [accountCode, setAccountCode] = useState('4000');
+  const [memo, setMemo] = useState('');
+  const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
+  const [saving, setSaving] = useState(false);
+
+  const totals = useMemo(() => {
+    let cashIn = 0;
+    let cashOut = 0;
+    for (const e of entries) {
+      if (e.direction === 'IN') cashIn += e.amount;
+      else cashOut += e.amount;
+    }
+    return { cashIn, cashOut, net: cashIn - cashOut };
+  }, [entries]);
+
+  const cashBal = accounts.find((a) => a.code === '1000')?.balance ?? 0;
+
+  const openModal = (dir: 'IN' | 'OUT') => {
+    setModalDir(dir);
+    setAmount('');
+    setCategory(dir === 'IN' ? 'Cash Sale' : 'Petty Cash');
+    setAccountCode(dir === 'IN' ? '4000' : '5400');
+    setMemo('');
+    setPayMode('CASH');
+  };
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modalDir || !(Number(amount) > 0)) return;
+    setSaving(true);
+    try {
+      await onAddEntry({
+        direction: modalDir,
+        amount: Number(amount),
+        category: category.trim() || (modalDir === 'IN' ? 'Cash In' : 'Cash Out'),
+        payment_mode: payMode,
+        account_code: accountCode,
+        memo: memo.trim() || category.trim(),
+        entry_date: entryDate,
+      });
+      setModalDir(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4 pb-20 lg:pb-6">
+      <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs">
+        <div className="khata-gradient text-white px-4 pt-4 pb-12 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <h2 className="text-xl font-bold font-display">Cashbook</h2>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="text-right">
+              <p className="text-[11px] text-white/80">Ledger Cash (1000)</p>
+              <p className="text-sm font-bold font-mono tabular-nums">{formatRs(cashBal, profile.currency)}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => downloadCashbookPdf(profile, entries, totals)}
+              className="h-9 px-3.5 rounded-full bg-white text-[#D9381E] font-bold text-xs inline-flex items-center gap-1.5 hover:bg-orange-50 cursor-pointer shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              PDF
+            </button>
+          </div>
+        </div>
+
+        <div className="px-4 -mt-8 pb-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 grid grid-cols-3 gap-2 text-center">
+            <div>
+              <p className="text-[11px] text-slate-500">Cash In</p>
+              <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#0E8A3E]">
+                {formatRs(totals.cashIn, profile.currency)}
+              </p>
+            </div>
+            <div className="border-x border-slate-200">
+              <p className="text-[11px] text-slate-500">Cash Out</p>
+              <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#C62828]">
+                {formatRs(totals.cashOut, profile.currency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">Net Cashbook</p>
+              <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-slate-900">
+                {formatRs(totals.net, profile.currency)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => openModal('OUT')}
+          className="h-12 rounded-full bg-[#C62828] hover:bg-[#A61E1E] text-white font-bold text-sm shadow-sm cursor-pointer"
+        >
+          − CASH OUT
+        </button>
+        <button
+          type="button"
+          onClick={() => openModal('IN')}
+          className="h-12 rounded-full bg-[#0E8A3E] hover:bg-[#0B7132] text-white font-bold text-sm shadow-sm cursor-pointer"
+        >
+          + CASH IN
+        </button>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+        {entries.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">No cashbook entries yet.</div>
+        ) : (
+          entries.map((c) => (
+            <div key={c.id} className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 truncate">{c.memo}</p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {formatKhataDate(c.entry_date)} · {c.entry_time} · {c.payment_mode}
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <p
+                  className={`text-sm font-bold font-mono tabular-nums ${
+                    c.direction === 'IN' ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                  }`}
+                >
+                  {c.direction === 'IN' ? '+' : '-'} {formatRs(c.amount, profile.currency)}
+                </p>
+                <p className="text-[11px] text-slate-500">{c.category}</p>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {modalDir && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setModalDir(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={submit}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div
+              className={`px-5 py-4 text-white flex items-center justify-between ${
+                modalDir === 'IN' ? 'bg-[#0E8A3E]' : 'bg-[#C62828]'
+              }`}
+            >
+              <h3 className="text-base font-bold font-display">
+                {modalDir === 'IN' ? 'Record Cash In' : 'Record Cash Out'}
+              </h3>
+              <button type="button" onClick={() => setModalDir(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Amount ({profile.currency})</label>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    required
+                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={entryDate}
+                    onChange={(e) => setEntryDate(e.target.value)}
+                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Mode</label>
+                  <select
+                    value={payMode}
+                    onChange={(e) => setPayMode(e.target.value as 'CASH' | 'BANK' | 'QR' | 'POS')}
+                    className="w-full h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-xl"
+                  >
+                    <option value="CASH">Cash</option>
+                    <option value="BANK">Bank Transfer</option>
+                    <option value="QR">QR Payment</option>
+                    <option value="POS">POS Card</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Ledger Account</label>
+                  <select
+                    value={accountCode}
+                    onChange={(e) => setAccountCode(e.target.value)}
+                    className="w-full h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-xl"
+                  >
+                    {accounts.map((a) => (
+                      <option key={a.code} value={a.code}>
+                        {a.code} — {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Category</label>
+                <input
+                  type="text"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Memo</label>
+                <input
+                  type="text"
+                  value={memo}
+                  onChange={(e) => setMemo(e.target.value)}
+                  placeholder="Enter details..."
+                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={saving}
+                className={`w-full h-11 rounded-full text-white text-xs font-bold cursor-pointer ${
+                  modalDir === 'IN' ? 'bg-[#0E8A3E]' : 'bg-[#C62828]'
+                }`}
+              >
+                {saving ? 'SAVING...' : 'SAVE ENTRY'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ---------------- STOCK BOOK ----------------
+interface StockBookViewProps {
+  profile: BusinessProfile;
+  items: StockItem[];
+  onBackHome: () => void;
+  onCreateItem: (payload: {
+    name: string;
+    sku?: string;
+    unit: string;
+    sale_price: number;
+    purchase_price: number;
+    quantity: number;
+  }) => Promise<void>;
+  onAdjustStock: (id: number, delta: number, memo?: string) => Promise<void>;
+}
+
+export const StockBookView: React.FC<StockBookViewProps> = ({
+  profile,
+  items,
+  onBackHome,
+  onCreateItem,
+  onAdjustStock,
+}) => {
+  const [search, setSearch] = useState('');
+  const [addOpen, setAddOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [unit, setUnit] = useState('Pcs');
+  const [salePrice, setSalePrice] = useState('');
+  const [purchasePrice, setPurchasePrice] = useState('');
+  const [qty, setQty] = useState('');
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (i) => i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q),
+    );
+  }, [items, search]);
+
+  const totalStockValue = useMemo(
+    () => items.reduce((acc, i) => acc + i.quantity * i.purchase_price, 0),
+    [items],
+  );
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    await onCreateItem({
+      name: name.trim(),
+      unit: unit.trim() || 'Pcs',
+      sale_price: Number(salePrice || 0) || 0,
+      purchase_price: Number(purchasePrice || 0) || 0,
+      quantity: Number(qty || 0) || 0,
+    });
+    setName('');
+    setSalePrice('');
+    setPurchasePrice('');
+    setQty('');
+    setAddOpen(false);
+  };
+
+  return (
+    <div className="space-y-4 pb-20 lg:pb-6">
+      <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs">
+        <div className="khata-gradient text-white px-4 pt-4 pb-12 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <h2 className="text-xl font-bold font-display">Stock Book</h2>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => downloadStockPdf(profile, filtered)}
+              className="h-9 px-3.5 rounded-full bg-white text-[#D9381E] font-bold text-xs inline-flex items-center gap-1.5 hover:bg-orange-50 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="h-9 px-4 rounded-full bg-[#FDB913] text-slate-900 font-bold text-xs cursor-pointer"
+            >
+              + ADD ITEM
+            </button>
+          </div>
+        </div>
+
+        <div className="px-4 -mt-8 pb-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs text-slate-500">Total Stock Items</p>
+              <p className="text-xl font-bold font-mono tabular-nums text-slate-900">{items.length}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-slate-500">Stock Valuation (Cost)</p>
+              <p className="text-xl font-bold font-mono tabular-nums text-[#0E8A3E]">
+                {formatRs(totalStockValue, profile.currency)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="relative">
+        <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search stock items or SKU..."
+          className="w-full h-11 pl-10 pr-4 text-sm bg-white border border-slate-200 rounded-2xl focus:outline-none focus:border-[#EE5A24]"
+        />
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+        {filtered.map((item) => {
+          const isLow = item.quantity <= item.low_stock_alert;
+          return (
+            <div key={item.id} className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-orange-50 text-[#D9381E] flex items-center justify-center shrink-0">
+                  <Package className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 truncate">{item.name}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    <span>Sale {formatRs(item.sale_price, profile.currency)}</span>
+                    <span aria-hidden="true"> · </span>
+                    <span>Cost {formatRs(item.purchase_price, profile.currency)}</span>
+                    {isLow && (
+                      <>
+                        <span aria-hidden="true"> · </span>
+                        <span className="text-red-600 font-semibold">Low Stock</span>
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void onAdjustStock(item.id, -1, `Stock Out: ${item.name}`)}
+                  className="w-8 h-8 rounded-lg bg-red-50 text-[#C62828] hover:bg-red-100 flex items-center justify-center cursor-pointer"
+                  title="Stock Out (-1)"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                </button>
+                <span className="min-w-[54px] text-center font-mono text-sm font-bold text-slate-900">
+                  {item.quantity} {item.unit}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void onAdjustStock(item.id, 1, `Stock In: ${item.name}`)}
+                  className="w-8 h-8 rounded-lg bg-emerald-50 text-[#0E8A3E] hover:bg-emerald-100 flex items-center justify-center cursor-pointer"
+                  title="Stock In (+1)"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {addOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setAddOpen(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleAdd}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="khata-gradient text-white px-5 py-4 flex items-center justify-between">
+              <h3 className="text-base font-bold font-display">Add Stock Item</h3>
+              <button type="button" onClick={() => setAddOpen(false)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Item Name</label>
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Unit</label>
+                  <input
+                    type="text"
+                    value={unit}
+                    onChange={(e) => setUnit(e.target.value)}
+                    placeholder="Bag, Ctn, Pcs"
+                    className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Opening Qty</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={qty}
+                    onChange={(e) => setQty(e.target.value)}
+                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Sale Price</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={salePrice}
+                    onChange={(e) => setSalePrice(e.target.value)}
+                    required
+                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Purchase Price</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={purchasePrice}
+                    onChange={(e) => setPurchasePrice(e.target.value)}
+                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                className="w-full h-11 rounded-full khata-gradient text-white text-xs font-bold cursor-pointer"
+              >
+                SAVE ITEM
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ---------------- STAFF & PAYROLL ----------------
+interface StaffViewProps {
+  profile: BusinessProfile;
+  staff: StaffMember[];
+  payments: StaffPayment[];
+  onBackHome: () => void;
+  onAddStaff: (payload: { name: string; role: string; phone: string; monthly_salary: number }) => Promise<void>;
+  onPayStaff: (staffId: number, payload: { amount: number; payment_type: 'SALARY' | 'ADVANCE' | 'BONUS'; memo: string }) => Promise<void>;
+}
+
+export const StaffView: React.FC<StaffViewProps> = ({
+  profile,
+  staff,
+  payments,
+  onBackHome,
+  onAddStaff,
+  onPayStaff,
+}) => {
+  const [addOpen, setAddOpen] = useState(false);
+  const [payTarget, setPayTarget] = useState<StaffMember | null>(null);
+  const [name, setName] = useState('');
+  const [role, setRole] = useState('');
+  const [phone, setPhone] = useState('');
+  const [salary, setSalary] = useState('');
+
+  const [payAmt, setPayAmt] = useState('');
+  const [payType, setPayType] = useState<'SALARY' | 'ADVANCE' | 'BONUS'>('SALARY');
+  const [payMemo, setPayMemo] = useState('');
+
+  const totalMonthlyPayroll = staff.reduce((acc, s) => acc + s.monthly_salary, 0);
+
+  return (
+    <div className="space-y-4 pb-20 lg:pb-6">
+      <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs">
+        <div className="khata-gradient text-white px-4 pt-4 pb-12 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <h2 className="text-xl font-bold font-display">Staff & Payroll</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="h-9 px-4 rounded-full bg-[#FDB913] text-slate-900 font-bold text-xs cursor-pointer"
+          >
+            + ADD STAFF
+          </button>
+        </div>
+
+        <div className="px-4 -mt-8 pb-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs text-slate-500">Active Staff</p>
+              <p className="text-xl font-bold font-mono text-slate-900">{staff.length}</p>
+            </div>
+            <div className="text-right">
+              <p className="text-xs text-slate-500">Monthly Salary Commitment</p>
+              <p className="text-xl font-bold font-mono text-[#D9381E]">
+                {formatRs(totalMonthlyPayroll, profile.currency)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+        {staff.map((s) => (
+          <div key={s.id} className="px-4 py-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-full bg-orange-50 text-[#D9381E] flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-900 truncate">{s.name}</p>
+                <p className="text-xs text-slate-500">
+                  {s.role} · Salary {formatRs(s.monthly_salary, profile.currency)}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPayTarget(s);
+                setPayAmt(String(s.monthly_salary));
+                setPayType('SALARY');
+                setPayMemo(`Salary payment to ${s.name}`);
+              }}
+              className="h-9 px-3.5 rounded-full bg-[#0E8A3E] hover:bg-[#0B7132] text-white text-xs font-bold cursor-pointer shrink-0"
+            >
+              Pay Salary
+            </button>
+          </div>
+        ))}
+      </div>
+
+      {payments.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+            Recent Salary & Advance Payments
+          </div>
+          <div className="divide-y divide-slate-100">
+            {payments.map((p) => (
+              <div key={p.id} className="px-4 py-3 flex items-center justify-between text-xs">
+                <div>
+                  <p className="font-semibold text-slate-900">{p.staff_name}</p>
+                  <p className="text-slate-500">
+                    {formatKhataDate(p.pay_date)} · {p.payment_type}
+                  </p>
+                </div>
+                <span className="font-mono font-bold text-[#C62828]">
+                  {formatRs(p.amount, profile.currency)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {addOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setAddOpen(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await onAddStaff({
+                name: name.trim(),
+                role: role.trim() || 'Staff',
+                phone: phone.trim(),
+                monthly_salary: Number(salary || 0) || 0,
+              });
+              setName('');
+              setRole('');
+              setPhone('');
+              setSalary('');
+              setAddOpen(false);
+            }}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="khata-gradient text-white px-5 py-4 flex items-center justify-between">
+              <h3 className="text-base font-bold font-display">Add Staff Member</h3>
+              <button type="button" onClick={() => setAddOpen(false)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Full Name"
+                required
+                className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+              />
+              <input
+                type="text"
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+                placeholder="Role (e.g. Salesman)"
+                className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+              />
+              <input
+                type="text"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Phone"
+                className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+              />
+              <input
+                type="number"
+                value={salary}
+                onChange={(e) => setSalary(e.target.value)}
+                placeholder="Monthly Salary (Rs)"
+                required
+                className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+              />
+              <button
+                type="submit"
+                className="w-full h-11 rounded-full khata-gradient text-white text-xs font-bold cursor-pointer"
+              >
+                SAVE STAFF
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {payTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setPayTarget(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await onPayStaff(payTarget.id, {
+                amount: Number(payAmt),
+                payment_type: payType,
+                memo: payMemo,
+              });
+              setPayTarget(null);
+            }}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="bg-[#0E8A3E] text-white px-5 py-4 flex items-center justify-between">
+              <h3 className="text-base font-bold font-display">Pay {payTarget.name}</h3>
+              <button type="button" onClick={() => setPayTarget(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <select
+                value={payType}
+                onChange={(e) => setPayType(e.target.value as 'SALARY' | 'ADVANCE' | 'BONUS')}
+                className="w-full h-10 px-3 text-xs bg-white border border-slate-300 rounded-xl"
+              >
+                <option value="SALARY">Monthly Salary</option>
+                <option value="ADVANCE">Cash Advance</option>
+                <option value="BONUS">Bonus</option>
+              </select>
+              <input
+                type="number"
+                min="1"
+                value={payAmt}
+                onChange={(e) => setPayAmt(e.target.value)}
+                required
+                className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+              />
+              <input
+                type="text"
+                value={payMemo}
+                onChange={(e) => setPayMemo(e.target.value)}
+                className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+              />
+              <button
+                type="submit"
+                className="w-full h-11 rounded-full bg-[#0E8A3E] text-white text-xs font-bold cursor-pointer"
+              >
+                POST SALARY PAYMENT
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ---------------- EXPENSE BOOK ----------------
+interface ExpenseViewProps {
+  profile: BusinessProfile;
+  expenses: ExpenseEntry[];
+  accounts: AccountBalance[];
+  onBackHome: () => void;
+  onAddExpense: (payload: {
+    expense_date: string;
+    category: string;
+    account_code: string;
+    amount: number;
+    payment_mode: 'CASH' | 'BANK';
+    memo: string;
+  }) => Promise<void>;
+}
+
+export const ExpenseView: React.FC<ExpenseViewProps> = ({
+  profile,
+  expenses,
+  accounts,
+  onBackHome,
+  onAddExpense,
+}) => {
+  const [addOpen, setAddOpen] = useState(false);
+  const [amount, setAmount] = useState('');
+  const [expDate, setExpDate] = useState(new Date().toISOString().slice(0, 10));
+  const [accountCode, setAccountCode] = useState('5000');
+  const [payMode, setPayMode] = useState<'CASH' | 'BANK'>('CASH');
+  const [memo, setMemo] = useState('');
+
+  const expenseAccounts = accounts.filter((a) => a.type === 'EXPENSE');
+  const totalExp = expenses.reduce((acc, e) => acc + e.amount, 0);
+
+  return (
+    <div className="space-y-4 pb-20 lg:pb-6">
+      <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs">
+        <div className="khata-gradient text-white px-4 pt-4 pb-12 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onBackHome}
+              className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <h2 className="text-xl font-bold font-display">Expense Book</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="h-9 px-4 rounded-full bg-[#FDB913] text-slate-900 font-bold text-xs cursor-pointer"
+          >
+            + ADD EXPENSE
+          </button>
+        </div>
+
+        <div className="px-4 -mt-8 pb-4">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between">
+            <span className="text-sm text-slate-600">Total Business Expenses</span>
+            <span className="text-xl font-bold font-mono tabular-nums text-[#C62828]">
+              {formatRs(totalExp, profile.currency)}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+        {expenses.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">No expenses recorded yet.</div>
+        ) : (
+          expenses.map((ex) => (
+            <div key={ex.id} className="px-4 py-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-red-50 text-[#C62828] flex items-center justify-center shrink-0">
+                  <Receipt className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 truncate">{ex.memo}</p>
+                  <p className="text-xs text-slate-500">
+                    {formatKhataDate(ex.expense_date)} · {ex.account_name} · {ex.payment_mode}
+                  </p>
+                </div>
+              </div>
+              <span className="font-mono font-bold text-sm text-[#C62828] shrink-0">
+                {formatRs(ex.amount, profile.currency)}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+
+      {addOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setAddOpen(false)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const selectedAcc = expenseAccounts.find((a) => a.code === accountCode);
+              await onAddExpense({
+                expense_date: expDate,
+                category: selectedAcc?.name || 'General Expense',
+                account_code: accountCode,
+                amount: Number(amount),
+                payment_mode: payMode,
+                memo: memo.trim() || selectedAcc?.name || 'Expense',
+              });
+              setAmount('');
+              setMemo('');
+              setAddOpen(false);
+            }}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="khata-gradient text-white px-5 py-4 flex items-center justify-between">
+              <h3 className="text-base font-bold font-display">Add Business Expense</h3>
+              <button type="button" onClick={() => setAddOpen(false)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Expense Category</label>
+                <select
+                  value={accountCode}
+                  onChange={(e) => setAccountCode(e.target.value)}
+                  className="w-full h-10 px-3 text-xs bg-white border border-slate-300 rounded-xl"
+                >
+                  {expenseAccounts.map((a) => (
+                    <option key={a.code} value={a.code}>
+                      {a.code} — {a.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Amount ({profile.currency})</label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    required
+                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={expDate}
+                    onChange={(e) => setExpDate(e.target.value)}
+                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {(['CASH', 'BANK'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPayMode(m)}
+                    className={`h-9 rounded-xl text-xs font-semibold border cursor-pointer ${
+                      payMode === m
+                        ? 'bg-[#EE5A24] border-[#EE5A24] text-white'
+                        : 'bg-slate-50 border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    Paid via {m === 'CASH' ? 'Cash' : 'Bank'}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={memo}
+                onChange={(e) => setMemo(e.target.value)}
+                placeholder="Description / Memo..."
+                className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+              />
+              <button
+                type="submit"
+                className="w-full h-11 rounded-full khata-gradient text-white text-xs font-bold cursor-pointer"
+              >
+                SAVE EXPENSE
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ---------------- POS & QR PAYMENT MODALS ----------------
+interface PaymentCollectModalProps {
+  mode: 'POS' | 'QR' | null;
+  profile: BusinessProfile;
+  onClose: () => void;
+  onRecordPayment: (payload: {
+    direction: 'IN';
+    amount: number;
+    category: string;
+    payment_mode: 'QR' | 'POS';
+    account_code: string;
+    memo: string;
+    entry_date: string;
+  }) => Promise<void>;
+}
+
+export const PaymentCollectModal: React.FC<PaymentCollectModalProps> = ({
+  mode,
+  profile,
+  onClose,
+  onRecordPayment,
+}) => {
+  const [amount, setAmount] = useState('');
+  const [memo, setMemo] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  if (!mode) return null;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!(Number(amount) > 0)) return;
+    setSaving(true);
+    try {
+      await onRecordPayment({
+        direction: 'IN',
+        amount: Number(amount),
+        category: mode === 'QR' ? 'QR Collection' : 'POS Card Sale',
+        payment_mode: mode,
+        account_code: '4000',
+        memo: memo.trim() || `${mode} Payment received`,
+        entry_date: new Date().toISOString().slice(0, 10),
+      });
+      setAmount('');
+      setMemo('');
+      onClose();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+    >
+      <form
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={submit}
+        className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+      >
+        <div className="khata-card-dark text-white px-5 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            {mode === 'QR' ? <QrCode className="w-5 h-5 text-[#FDB913]" /> : <CreditCard className="w-5 h-5 text-[#FDB913]" />}
+            <h3 className="text-base font-bold font-display">
+              {mode === 'QR' ? 'QR Payment Collect' : 'POS Card Payment'}
+            </h3>
+          </div>
+          <button type="button" onClick={onClose} className="cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-5 space-y-4">
+          {mode === 'QR' && (
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col items-center text-center gap-2">
+              <div className="w-28 h-28 rounded-xl bg-white border border-slate-300 flex items-center justify-center">
+                <QrCode className="w-20 h-20 text-slate-900" />
+              </div>
+              <p className="text-sm font-bold text-slate-900">{profile.business_name}</p>
+              <p className="text-xs font-mono text-slate-500">{profile.phone}</p>
+            </div>
+          )}
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">
+              Amount Received ({profile.currency})
+            </label>
+            <input
+              type="number"
+              min="1"
+              step="0.01"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0.00"
+              required
+              className="w-full h-11 px-3.5 text-base font-mono font-bold border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Customer / Reference</label>
+            <input
+              type="text"
+              value={memo}
+              onChange={(e) => setMemo(e.target.value)}
+              placeholder="e.g. Counter customer card tap"
+              className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full h-11 rounded-full khata-gradient text-white text-xs font-bold cursor-pointer"
+          >
+            {saving ? 'RECORDING...' : `RECORD ${mode} PAYMENT`}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+// ---------------- BUSINESS PROFILE MODAL ----------------
+interface BusinessProfileModalProps {
+  isOpen: boolean;
+  profile: BusinessProfile;
+  onClose: () => void;
+  onSave: (profile: Partial<BusinessProfile>) => Promise<void>;
+}
+
+export const BusinessProfileModal: React.FC<BusinessProfileModalProps> = ({
+  isOpen,
+  profile,
+  onClose,
+  onSave,
+}) => {
+  const [businessName, setBusinessName] = useState(profile.business_name);
+  const [ownerName, setOwnerName] = useState(profile.owner_name);
+  const [phone, setPhone] = useState(profile.phone);
+  const [currency, setCurrency] = useState(profile.currency);
+  const [address, setAddress] = useState(profile.address);
+  const [saving, setSaving] = useState(false);
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+    >
+      <form
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setSaving(true);
+          try {
+            await onSave({
+              business_name: businessName,
+              owner_name: ownerName,
+              phone,
+              currency,
+              address,
+            });
+            onClose();
+          } finally {
+            setSaving(false);
+          }
+        }}
+        className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+      >
+        <div className="khata-gradient text-white px-5 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Wallet className="w-5 h-5" />
+            <h3 className="text-base font-bold font-display">Business Profile</h3>
+          </div>
+          <button type="button" onClick={onClose} className="cursor-pointer">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="p-5 space-y-3">
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Business Name</label>
+            <input
+              type="text"
+              value={businessName}
+              onChange={(e) => setBusinessName(e.target.value)}
+              required
+              className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Owner Name</label>
+              <input
+                type="text"
+                value={ownerName}
+                onChange={(e) => setOwnerName(e.target.value)}
+                required
+                className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">Currency Symbol</label>
+              <input
+                type="text"
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value)}
+                className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Phone</label>
+            <input
+              type="text"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-600 mb-1">Address</label>
+            <input
+              type="text"
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full h-11 rounded-full khata-gradient text-white text-xs font-bold cursor-pointer"
+          >
+            {saving ? 'SAVING...' : 'UPDATE BUSINESS'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

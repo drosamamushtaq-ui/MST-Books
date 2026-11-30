@@ -1,0 +1,1940 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Calendar,
+  Check,
+  ChevronRight,
+  Download,
+  Edit3,
+  Eye,
+  FileText,
+  Loader2,
+  Mic,
+  MicOff,
+  Paperclip,
+  Plus,
+  Printer,
+  Scale,
+  Search,
+  Sparkles,
+  Trash2,
+  User,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import type {
+  AiExtractedTransaction,
+  BillView,
+  BusinessProfile,
+  PartySummary,
+  PartyType,
+  StockItem,
+} from '../types/accounting.ts';
+import {
+  amountToUrduWords,
+  amountToWords,
+  formatKhataDate,
+  formatMoney,
+  formatRs,
+} from '../utils/format.ts';
+import { downloadBillBookPdf, downloadBillPdf } from '../utils/pdfReports.ts';
+
+export interface BillMutationPayload {
+  bill_number?: string;
+  bill_type: 'BILL' | 'PURCHASE_BILL';
+  bill_date: string;
+  party_id?: number | null;
+  labour_amount?: number;
+  previous_balance?: number;
+  total_override?: number;
+  notes?: string;
+  items: Array<{
+    stock_item_id?: number | null;
+    item_name: string;
+    qty: number;
+    rate: number;
+    rate_unit: 'KG' | 'MANN';
+  }>;
+}
+
+interface BillBookViewsProps {
+  profile: BusinessProfile;
+  bills: BillView[];
+  parties: PartySummary[];
+  stockItems: StockItem[];
+  onBackHome: () => void;
+  onOpenStockBook: () => void;
+  onCreateBill: (payload: BillMutationPayload) => Promise<void>;
+  onUpdateBill: (id: number, payload: BillMutationPayload) => Promise<void>;
+  onDeleteBill: (id: number) => Promise<void>;
+  onCreateParty?: (payload: {
+    name: string;
+    phone?: string;
+    party_type: PartyType;
+  }) => Promise<PartySummary>;
+}
+
+interface DraftBillItem {
+  stock_item_id: number | null;
+  item_name: string;
+  qty: string; // weight in kg
+  rate: string;
+  rate_unit: 'KG' | 'MANN';
+}
+
+function formatDisplayDate(isoDate: string): string {
+  if (!isoDate) return '';
+  const parts = isoDate.split('-');
+  if (parts.length === 3) {
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return isoDate;
+}
+
+function getBillLabel(billType: BillView['bill_type']): string {
+  if (billType === 'PURCHASE_BILL') return 'Purchase Bill';
+  return 'Sale Bill';
+}
+
+function getBillLabelUrdu(billType: BillView['bill_type']): string {
+  if (billType === 'PURCHASE_BILL') return 'خریداری بل';
+  return 'بل';
+}
+
+function computeLineAmount(weightKg: number, rate: number, rateUnit: 'KG' | 'MANN'): number {
+  const effectiveQty = rateUnit === 'MANN' ? weightKg / 37.324 : weightKg;
+  return Math.round(effectiveQty * rate);
+}
+
+function getPriorPartyBalance(party: PartySummary | undefined, editingBill: BillView | null): number {
+  if (!party) return 0;
+  if (editingBill && editingBill.party_id === party.id) {
+    return editingBill.bill_type === 'PURCHASE_BILL'
+      ? party.balance - editingBill.total
+      : party.balance + editingBill.total;
+  }
+  return party.balance;
+}
+
+function computePartyPrevBalance(
+  party: PartySummary | undefined,
+  bType: 'BILL' | 'PURCHASE_BILL',
+  editingBill: BillView | null = null,
+): { mode: 'ADD' | 'DEDUCT'; absAmount: string; autoLabel: string } {
+  if (!party) {
+    return { mode: 'ADD', absAmount: '0', autoLabel: '' };
+  }
+  const effectiveBalance = getPriorPartyBalance(party, editingBill);
+  // Party balance convention: > 0 means "You will give" (We owe party / customer already paid us advance);
+  // < 0 means "You will get" (Party owes us / supplier holds our advance).
+  const signedAdjustment = bType === 'PURCHASE_BILL' ? effectiveBalance : -effectiveBalance;
+  const roundedAbs = Math.round(Math.abs(signedAdjustment));
+  if (roundedAbs === 0) {
+    return { mode: 'ADD', absAmount: '0', autoLabel: `No previous balance for ${party.name}` };
+  }
+  if (signedAdjustment < 0) {
+    return {
+      mode: 'DEDUCT',
+      absAmount: String(roundedAbs),
+      autoLabel:
+        bType === 'PURCHASE_BILL'
+          ? 'Auto-deducted: Advance payment already paid to this party'
+          : 'Auto-deducted: Customer already paid advance amount',
+    };
+  }
+  return {
+    mode: 'ADD',
+    absAmount: String(roundedAbs),
+    autoLabel:
+      bType === 'PURCHASE_BILL'
+        ? 'Auto-added: Previous payable balance owed to this party'
+        : 'Auto-added: Previous balance due from this party',
+  };
+}
+
+export const BillBookViews: React.FC<BillBookViewsProps> = ({
+  profile,
+  bills,
+  parties,
+  stockItems,
+  onBackHome,
+  onOpenStockBook,
+  onCreateBill,
+  onUpdateBill,
+  onDeleteBill,
+  onCreateParty,
+}) => {
+  const [mode, setMode] = useState<'list' | 'view' | 'form'>('list');
+  const [billTab, setBillTab] = useState<'BILL' | 'PURCHASE_BILL'>('BILL');
+  const [search, setSearch] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [viewingBillId, setViewingBillId] = useState<number | null>(null);
+  const [editingBillId, setEditingBillId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  // Create / Edit Bill form state
+  const today = new Date().toISOString().slice(0, 10);
+  const [billNumber, setBillNumber] = useState(String(bills.length + 1));
+  const [billDate, setBillDate] = useState(today);
+  const [billType, setBillType] = useState<'BILL' | 'PURCHASE_BILL'>('BILL');
+  const [partyId, setPartyId] = useState<string>('');
+  const [items, setItems] = useState<DraftBillItem[]>([]);
+  const [showItemAdder, setShowItemAdder] = useState(false);
+  const [labourAmount, setLabourAmount] = useState('0');
+  const [prevBalMode, setPrevBalMode] = useState<'ADD' | 'DEDUCT'>('ADD');
+  const [prevBalAmount, setPrevBalAmount] = useState('0');
+  const [manualAmount, setManualAmount] = useState('');
+  const [notes, setNotes] = useState('');
+  const [listening, setListening] = useState(false);
+  const [scanningImg, setScanningImg] = useState(false);
+  const [attachmentLabel, setAttachmentLabel] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  // Quick Add Party modal state
+  const [addPartyOpen, setAddPartyOpen] = useState(false);
+  const [newPartyName, setNewPartyName] = useState('');
+  const [newPartyPhone, setNewPartyPhone] = useState('');
+  const [newPartyType, setNewPartyType] = useState<PartyType>('CUSTOMER');
+  const [creatingParty, setCreatingParty] = useState(false);
+  const [partyError, setPartyError] = useState<string | null>(null);
+  const [localParties, setLocalParties] = useState<PartySummary[]>([]);
+
+  const allParties = useMemo(() => {
+    const map = new Map<number, PartySummary>();
+    for (const p of parties) map.set(p.id, p);
+    for (const p of localParties) {
+      if (!map.has(p.id)) map.set(p.id, p);
+    }
+    return Array.from(map.values());
+  }, [parties, localParties]);
+
+  const viewingBill = useMemo(
+    () => (viewingBillId !== null ? bills.find((b) => b.id === viewingBillId) ?? null : null),
+    [bills, viewingBillId],
+  );
+
+  const editingBill = useMemo(
+    () => (editingBillId !== null ? bills.find((b) => b.id === editingBillId) ?? null : null),
+    [bills, editingBillId],
+  );
+
+  const filteredBills = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return bills.filter((b) => {
+      if (billTab === 'PURCHASE_BILL' && b.bill_type !== 'PURCHASE_BILL') return false;
+      if (billTab === 'BILL' && b.bill_type === 'PURCHASE_BILL') return false;
+      if (startDate && b.bill_date < startDate) return false;
+      if (endDate && b.bill_date > endDate) return false;
+      if (!q) return true;
+      return (
+        b.bill_number.toLowerCase().includes(q) ||
+        b.party_name.toLowerCase().includes(q) ||
+        b.notes.toLowerCase().includes(q)
+      );
+    });
+  }, [bills, billTab, startDate, endDate, search]);
+
+  const totalSales = useMemo(
+    () => filteredBills.reduce((acc, b) => acc + b.total, 0),
+    [filteredBills],
+  );
+
+  const formTotalWeight = useMemo(
+    () =>
+      Number(
+        items.reduce((acc, it) => acc + (Number(it.qty || 0) || 0), 0).toFixed(3),
+      ),
+    [items],
+  );
+
+  const formItemsSubtotal = useMemo(() => {
+    if (items.length === 0) {
+      return Math.round(Math.max(0, Number(manualAmount || 0) || 0));
+    }
+    return Math.round(
+      items.reduce(
+        (acc, it) =>
+          acc +
+          computeLineAmount(
+            Number(it.qty || 0) || 0,
+            Number(it.rate || 0) || 0,
+            it.rate_unit,
+          ),
+        0,
+      ),
+    );
+  }, [items, manualAmount]);
+
+  const formLabour = useMemo(
+    () => Math.round(Math.max(0, Number(labourAmount || 0) || 0)),
+    [labourAmount],
+  );
+
+  const formCurrentBillTotal = useMemo(
+    () => Math.round(formItemsSubtotal + formLabour),
+    [formItemsSubtotal, formLabour],
+  );
+
+  const formSignedPrevBalance = useMemo(() => {
+    const amt = Math.round(Math.max(0, Number(prevBalAmount || 0) || 0));
+    if (amt === 0) return 0;
+    return prevBalMode === 'DEDUCT' ? -amt : amt;
+  }, [prevBalAmount, prevBalMode]);
+
+  const formGrandTotal = useMemo(
+    () => Math.round(formCurrentBillTotal + formSignedPrevBalance),
+    [formCurrentBillTotal, formSignedPrevBalance],
+  );
+
+  const triggerPdfDownload = async (fn: () => Promise<void>) => {
+    setDownloadingPdf(true);
+    setError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate Urdu PDF.');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const openCreate = () => {
+    setEditingBillId(null);
+    setBillNumber(String(bills.length + 1));
+    setBillType(billTab);
+    setBillDate(today);
+    setPartyId('');
+    setItems([]);
+    setShowItemAdder(false);
+    setLabourAmount('0');
+    setPrevBalMode('ADD');
+    setPrevBalAmount('0');
+    setManualAmount('');
+    setNotes('');
+    setAttachmentLabel('');
+    setError(null);
+    setMode('form');
+  };
+
+  const openViewBill = (bill: BillView) => {
+    setViewingBillId(bill.id);
+    setConfirmDeleteId(null);
+    setError(null);
+    setMode('view');
+  };
+
+  const openEditBill = (bill: BillView) => {
+    const normalizedType: 'BILL' | 'PURCHASE_BILL' =
+      bill.bill_type === 'PURCHASE_BILL' ? 'PURCHASE_BILL' : 'BILL';
+    setEditingBillId(bill.id);
+    setViewingBillId(bill.id);
+    setBillNumber(bill.bill_number);
+    setBillType(normalizedType);
+    setBillDate(bill.bill_date);
+    setPartyId(bill.party_id ? String(bill.party_id) : '');
+    setItems(
+      bill.items.map((it) => ({
+        stock_item_id: it.stock_item_id ?? null,
+        item_name: it.item_name,
+        qty: String(it.qty),
+        rate: String(it.rate),
+        rate_unit: it.rate_unit === 'MANN' ? 'MANN' : 'KG',
+      })),
+    );
+    setShowItemAdder(bill.items.length === 0);
+    setLabourAmount(String(bill.labour_amount ?? 0));
+    const savedPrev = Number(bill.previous_balance ?? 0);
+    setPrevBalMode(savedPrev < 0 ? 'DEDUCT' : 'ADD');
+    setPrevBalAmount(String(Math.round(Math.abs(savedPrev))));
+    setManualAmount(
+      bill.items.length === 0
+        ? String(Math.max(0, bill.subtotal || bill.total - (bill.labour_amount || 0)))
+        : '',
+    );
+    setNotes(bill.notes || '');
+    setAttachmentLabel('');
+    setConfirmDeleteId(null);
+    setError(null);
+    setMode('form');
+  };
+
+  const handlePartyChange = (nextPartyId: string, nextBillType = billType) => {
+    setPartyId(nextPartyId);
+    const selected = allParties.find((p) => String(p.id) === nextPartyId);
+    const prevCalc = computePartyPrevBalance(selected, nextBillType, editingBill);
+    setPrevBalMode(prevCalc.mode);
+    setPrevBalAmount(prevCalc.absAmount);
+  };
+
+  const handleBillTypeChange = (nextType: 'BILL' | 'PURCHASE_BILL') => {
+    setBillType(nextType);
+    const selected = allParties.find((p) => String(p.id) === partyId);
+    const prevCalc = computePartyPrevBalance(selected, nextType, editingBill);
+    setPrevBalMode(prevCalc.mode);
+    setPrevBalAmount(prevCalc.absAmount);
+  };
+
+  const handleDeleteBill = async (billId: number) => {
+    setDeleting(true);
+    setError(null);
+    try {
+      await onDeleteBill(billId);
+      setConfirmDeleteId(null);
+      setViewingBillId(null);
+      setMode('list');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete bill.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const groupedParties = useMemo(() => {
+    return {
+      CUSTOMER: allParties.filter((p) => p.party_type === 'CUSTOMER'),
+      SUPPLIER: allParties.filter((p) => p.party_type === 'SUPPLIER'),
+      BANK: allParties.filter((p) => p.party_type === 'BANK'),
+    };
+  }, [allParties]);
+
+  const handleCreateNewParty = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onCreateParty) return;
+    setPartyError(null);
+    if (!newPartyName.trim()) {
+      setPartyError('Party / Account name is required.');
+      return;
+    }
+    setCreatingParty(true);
+    try {
+      const created = await onCreateParty({
+        name: newPartyName.trim(),
+        phone: newPartyPhone.trim(),
+        party_type: newPartyType,
+      });
+      setLocalParties((prev) => [created, ...prev]);
+      setPartyId(String(created.id));
+      const prevCalc = computePartyPrevBalance(created, billType, editingBill);
+      setPrevBalMode(prevCalc.mode);
+      setPrevBalAmount(prevCalc.absAmount);
+      setNewPartyName('');
+      setNewPartyPhone('');
+      setAddPartyOpen(false);
+    } catch (err) {
+      setPartyError(err instanceof Error ? err.message : 'Failed to create party.');
+    } finally {
+      setCreatingParty(false);
+    }
+  };
+
+  const addStockLine = (stock: StockItem) => {
+    const unitRate =
+      billType === 'PURCHASE_BILL'
+        ? stock.purchase_price || stock.sale_price
+        : stock.sale_price;
+    setItems((prev) => [
+      ...prev,
+      {
+        stock_item_id: stock.id,
+        item_name: stock.name,
+        qty: '1',
+        rate: String(unitRate),
+        rate_unit: 'KG',
+      },
+    ]);
+    setShowItemAdder(false);
+  };
+
+  const addBlankLine = () => {
+    setItems((prev) => [
+      ...prev,
+      { stock_item_id: null, item_name: '', qty: '1', rate: '', rate_unit: 'KG' },
+    ]);
+    setShowItemAdder(false);
+  };
+
+  const handleVoiceNote = () => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        onstart: (() => void) | null;
+        onend: (() => void) | null;
+        onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
+        start: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        onstart: (() => void) | null;
+        onend: (() => void) | null;
+        onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
+        start: () => void;
+      };
+    };
+    const SR = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SR) {
+      setError('Speech recognition is unavailable in this browser.');
+      return;
+    }
+    const rec = new SR();
+    rec.lang = 'en-PK';
+    rec.onstart = () => setListening(true);
+    rec.onend = () => setListening(false);
+    rec.onresult = (ev) => {
+      const txt = ev.results[0]?.[0]?.transcript || '';
+      if (txt) setNotes((p) => (p ? `${p} ${txt}` : txt));
+    };
+    rec.start();
+  };
+
+  const handleImageAttachAndScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAttachmentLabel(file.name);
+    if (!file.type.startsWith('image/')) return;
+
+    setScanningImg(true);
+    setError(null);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const str = String(reader.result || '');
+          resolve(str.includes(',') ? str.split(',')[1] : str);
+        };
+        reader.onerror = () => reject(new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+      });
+
+      const res = await fetch('/api/ai/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'image',
+          imageBase64: base64,
+          mimeType: file.type,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        const ext = data.extracted as AiExtractedTransaction;
+        if (ext.memo) setNotes(ext.memo);
+        if (ext.date) setBillDate(ext.date);
+        if (ext.reference) setBillNumber(ext.reference);
+        if (ext.items && ext.items.length > 0) {
+          setItems(
+            ext.items.map((it) => ({
+              stock_item_id: null,
+              item_name: it.item_name,
+              qty: String(it.qty || 1),
+              rate: String(it.rate || 0),
+              rate_unit: 'KG',
+            })),
+          );
+        } else if (ext.amount > 0) {
+          setManualAmount(String(ext.amount));
+        }
+      }
+    } catch {
+      // keep attachment label even if scan fails
+    } finally {
+      setScanningImg(false);
+    }
+  };
+
+  const handleSaveBill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (formCurrentBillTotal <= 0) {
+      setError('Enter bill weight/rate items or bill amount greater than zero.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const payload: BillMutationPayload = {
+        bill_number: billNumber.trim(),
+        bill_type: billType,
+        bill_date: billDate,
+        party_id: partyId ? Number(partyId) : null,
+        labour_amount: formLabour,
+        previous_balance: formSignedPrevBalance,
+        total_override: items.length === 0 ? formItemsSubtotal : undefined,
+        notes: notes.trim(),
+        items: items
+          .filter((it) => it.item_name.trim())
+          .map((it) => ({
+            stock_item_id: it.stock_item_id,
+            item_name: it.item_name.trim(),
+            qty: Number(it.qty || 1) || 1,
+            rate: Number(it.rate || 0) || 0,
+            rate_unit: it.rate_unit,
+          })),
+      };
+
+      if (editingBillId !== null) {
+        await onUpdateBill(editingBillId, payload);
+        setBillTab(billType);
+        setViewingBillId(editingBillId);
+        setEditingBillId(null);
+        setMode('view');
+      } else {
+        await onCreateBill(payload);
+        setBillTab(billType);
+        setMode('list');
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : editingBillId !== null
+            ? 'Failed to update bill.'
+            : 'Failed to create bill.',
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ---------- DETAILED BILL REWATCHER (On-Screen Preview + Always-Urdu Print Sheet) ----------
+  if (mode === 'view' && viewingBill) {
+    const docTitle = getBillLabel(viewingBill.bill_type);
+    const docTitleUrdu = getBillLabelUrdu(viewingBill.bill_type);
+    const partyLabel = viewingBill.bill_type === 'PURCHASE_BILL' ? 'Purchase From:' : 'Bill To:';
+    const partyLabelUrdu = viewingBill.bill_type === 'PURCHASE_BILL' ? 'خریداری از:' : 'بل بنام:';
+    const itemsSubtotal = Math.round(
+      viewingBill.subtotal > 0
+        ? viewingBill.subtotal
+        : Math.max(0, viewingBill.total - viewingBill.labour_amount),
+    );
+    const totalWeight = viewingBill.items.reduce((acc, it) => acc + Number(it.qty || 0), 0);
+    const prevBal = Math.round(Number(viewingBill.previous_balance || 0));
+    const grandTotal = Math.round(viewingBill.total + prevBal);
+
+    const displayRows =
+      viewingBill.items.length > 0
+        ? viewingBill.items.map((it, idx) => ({
+            index: idx + 1,
+            name: it.item_name,
+            weight: it.qty,
+            rate: it.rate,
+            rateUnit: it.rate_unit === 'MANN' ? 'MANN' : ('KG' as const),
+            amount: it.amount,
+          }))
+        : [
+            {
+              index: 1,
+              name: viewingBill.notes || `${docTitle} #${viewingBill.bill_number}`,
+              weight: 0,
+              rate: itemsSubtotal,
+              rateUnit: 'KG' as const,
+              amount: itemsSubtotal,
+            },
+          ];
+
+    return (
+      <div className="space-y-4 pb-24 lg:pb-8">
+        {/* Top Action Bar */}
+        <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs no-print">
+          <div className="khata-gradient text-white px-4 py-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDeleteId(null);
+                  setMode('list');
+                }}
+                aria-label="Back to Bill Book"
+                className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <div className="min-w-0">
+                <h2 className="text-lg font-bold font-display truncate">
+                  {docTitle} # {viewingBill.bill_number}
+                </h2>
+                <p className="text-[11px] text-white/80 truncate">
+                  {viewingBill.party_name} · {formatKhataDate(viewingBill.bill_date)}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openEditBill(viewingBill)}
+                className="h-9 px-3.5 rounded-full bg-white text-[#D9381E] font-bold text-xs inline-flex items-center gap-1.5 hover:bg-orange-50 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                Edit
+              </button>
+              <button
+                type="button"
+                disabled={downloadingPdf}
+                onClick={() => void triggerPdfDownload(() => downloadBillPdf(profile, viewingBill))}
+                className="h-9 px-3.5 rounded-full bg-[#FDB913] text-slate-900 font-bold text-xs inline-flex items-center gap-1.5 hover:brightness-95 cursor-pointer disabled:opacity-60"
+              >
+                {downloadingPdf ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                Urdu PDF
+              </button>
+              {confirmDeleteId === viewingBill.id ? (
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleDeleteBill(viewingBill.id)}
+                  className="h-9 px-3 rounded-full bg-red-900 text-white font-bold text-xs inline-flex items-center gap-1 hover:bg-red-950 cursor-pointer disabled:opacity-50"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  {deleting ? 'Deleting...' : 'Confirm'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteId(viewingBill.id)}
+                  aria-label="Delete Bill"
+                  className="w-9 h-9 rounded-full bg-white/15 text-white hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {error && (
+          <div className="px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700 no-print">
+            {error}
+          </div>
+        )}
+
+        {/* Screen Invoice Preview */}
+        <article className="max-w-2xl mx-auto bg-white rounded-2xl border border-[#FCD6C6] shadow-md overflow-hidden no-print">
+          <div className="h-2 khata-gradient" />
+
+          <div className="p-6 sm:p-8 space-y-6">
+            <header className="space-y-1 border-b border-[#FCD6C6] pb-4">
+              <h3 className="text-lg sm:text-xl font-bold font-display text-[#D9381E]">
+                {profile.business_name}
+              </h3>
+              {profile.phone && (
+                <p className="text-sm font-bold font-mono text-slate-900">{profile.phone}</p>
+              )}
+              {profile.address && (
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-xl">
+                  {profile.address}
+                </p>
+              )}
+            </header>
+
+            <div className="text-center">
+              <span className="inline-block px-5 py-1 rounded-full bg-[#FFF6F2] border border-[#FCD6C6] text-base sm:text-lg font-bold font-display text-[#D9381E]">
+                {docTitle}
+              </span>
+            </div>
+
+            <div className="flex items-start justify-between gap-4 text-sm">
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-xs font-medium text-slate-500">{partyLabel}</p>
+                <p className="text-base font-bold text-slate-900 break-words">
+                  {viewingBill.party_name}
+                </p>
+              </div>
+              <div className="text-right space-y-0.5 shrink-0">
+                <p className="text-xs font-medium text-slate-500">
+                  {docTitle} No. <span className="font-bold text-slate-800"># {viewingBill.bill_number}</span>
+                </p>
+                <p className="text-sm font-bold font-mono text-slate-900">
+                  {formatDisplayDate(viewingBill.bill_date)}
+                </p>
+                {viewingBill.bill_time && (
+                  <p className="text-[11px] text-slate-500">{viewingBill.bill_time}</p>
+                )}
+              </div>
+            </div>
+
+            {/* Weight-Based Orange & White Table */}
+            <div className="rounded-xl border border-[#FCD6C6] overflow-x-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead>
+                  <tr className="bg-[#EE5A24] text-white text-xs font-bold">
+                    <th className="py-2.5 px-3 text-center w-10">#</th>
+                    <th className="py-2.5 px-3 text-left">Name</th>
+                    <th className="py-2.5 px-3 text-right w-24">Weight (kg)</th>
+                    <th className="py-2.5 px-3 text-right w-28">Rate</th>
+                    <th className="py-2.5 px-3 text-right w-28">Amount</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#FCE6DC]">
+                  {displayRows.map((row, idx) => (
+                    <tr
+                      key={idx}
+                      className={idx % 2 === 1 ? 'bg-[#FFF6F2]' : 'bg-white'}
+                    >
+                      <td className="py-2.5 px-3 text-center text-xs font-mono text-slate-600">
+                        {row.index}
+                      </td>
+                      <td className="py-2.5 px-3 font-medium text-slate-900">{row.name}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                        {row.weight > 0 ? `${Number(row.weight.toFixed(3))} kg` : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                        {formatMoney(row.rate)}{' '}
+                        <span className="text-[11px] text-slate-500">
+                          /{row.rateUnit === 'MANN' ? 'Mann' : 'kg'}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-slate-900">
+                        {formatMoney(row.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-[#FFEEE6] border-t-2 border-[#EE5A24] text-xs font-bold text-[#D9381E]">
+                    <td colSpan={2} className="py-2.5 px-3">
+                      Total Weight
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {Number(totalWeight.toFixed(3))} kg
+                    </td>
+                    <td className="py-2.5 px-3 text-right">Items Total</td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
+                      {formatRs(itemsSubtotal, profile.currency)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {/* Labour, Current Bill, Previous Balance & Grand Total */}
+            <div className="border-t-2 border-[#EE5A24] pt-3 space-y-2">
+              {viewingBill.labour_amount > 0 && (
+                <div className="flex justify-between text-xs text-slate-700 px-2">
+                  <span>Labour</span>
+                  <span className="font-mono tabular-nums font-semibold text-slate-900">
+                    + {formatRs(viewingBill.labour_amount, profile.currency)}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between px-2 pt-1 pb-2 border-b border-[#FCD6C6]">
+                <span className="text-sm font-bold text-slate-900">Current Bill Total</span>
+                <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                  {formatRs(viewingBill.total, profile.currency)}
+                </span>
+              </div>
+
+              {prevBal !== 0 && (
+                <div className="flex items-center justify-between px-2 text-xs">
+                  <span className="text-slate-700">
+                    Previous Balance ({prevBal > 0 ? 'Added' : 'Deducted'})
+                  </span>
+                  <span
+                    className={`font-mono tabular-nums font-bold ${
+                      prevBal > 0 ? 'text-[#C62828]' : 'text-[#0E8A3E]'
+                    }`}
+                  >
+                    {prevBal > 0 ? '+' : '-'} {formatRs(Math.abs(prevBal), profile.currency)}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between sm:justify-end sm:gap-10 px-3 py-2.5 rounded-xl bg-[#FFF6F2] border border-[#FCD6C6]">
+                <span className="text-sm font-bold text-[#D9381E]">Grand Total</span>
+                <span className="text-base sm:text-lg font-bold font-mono tabular-nums text-[#D9381E]">
+                  {grandTotal < 0 ? '-' : ''}
+                  {formatRs(Math.abs(grandTotal), profile.currency)}
+                </span>
+              </div>
+              <p className="text-right text-[11px] font-medium text-[#D9381E] px-2">
+                In Words: {grandTotal < 0 ? 'Minus ' : ''}
+                {amountToWords(grandTotal)}
+              </p>
+            </div>
+
+            <div className="pt-2 space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-[#D9381E] border-b border-[#EE5A24] pb-1">
+                Details
+              </p>
+              <p className="text-sm text-slate-700 min-h-[24px] border-b border-[#FCE6DC] pb-2">
+                {viewingBill.notes || '—'}
+              </p>
+            </div>
+          </div>
+        </article>
+
+        {/* Dedicated Always-Urdu A4 Print Sheet (Shown automatically on Print!) */}
+        <article
+          dir="rtl"
+          lang="ur"
+          className="hidden print-only-urdu font-urdu bg-white border border-[#FCD6C6] rounded-xl overflow-hidden"
+        >
+          <div className="h-2.5 bg-[#EE5A24]" />
+          <div className="p-6 space-y-5">
+            <header className="border-b border-[#FCD6C6] pb-3 text-right">
+              <h3 className="text-xl font-bold text-[#D9381E]">{profile.business_name}</h3>
+              {profile.phone && (
+                <p dir="ltr" className="text-sm font-bold text-slate-900 text-right">
+                  {profile.phone}
+                </p>
+              )}
+              {profile.address && <p className="text-xs text-slate-600">{profile.address}</p>}
+            </header>
+
+            <div className="text-center">
+              <span className="inline-block px-6 py-1 rounded-full bg-[#FFF6F2] border border-[#FCD6C6] text-lg font-bold text-[#D9381E]">
+                {docTitleUrdu}
+              </span>
+            </div>
+
+            <div className="flex justify-between items-start gap-4 text-sm">
+              <div>
+                <p className="text-xs text-slate-500">{partyLabelUrdu}</p>
+                <p className="text-base font-bold text-slate-900">{viewingBill.party_name}</p>
+              </div>
+              <div className="text-left">
+                <p className="text-xs text-slate-500">
+                  {docTitleUrdu} نمبر # {viewingBill.bill_number}
+                </p>
+                <p dir="ltr" className="text-sm font-bold text-slate-900">
+                  {formatDisplayDate(viewingBill.bill_date)}
+                </p>
+              </div>
+            </div>
+
+            <table className="w-full text-xs border-collapse border border-[#FCD6C6]">
+              <thead>
+                <tr className="bg-[#EE5A24] text-white">
+                  <th className="p-2 border border-[#EE5A24] text-center">#</th>
+                  <th className="p-2 border border-[#EE5A24] text-right">آئٹم / تفصیل</th>
+                  <th className="p-2 border border-[#EE5A24] text-left">وزن (کلو)</th>
+                  <th className="p-2 border border-[#EE5A24] text-left">ریٹ</th>
+                  <th className="p-2 border border-[#EE5A24] text-left">رقم</th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayRows.map((row, idx) => (
+                  <tr key={idx} className={idx % 2 === 1 ? 'bg-[#FFF6F2]' : 'bg-white'}>
+                    <td className="p-2 border border-[#FCD6C6] text-center">{row.index}</td>
+                    <td className="p-2 border border-[#FCD6C6] font-bold">{row.name}</td>
+                    <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left">
+                      {row.weight > 0 ? `${Number(row.weight.toFixed(3))} کلو` : '—'}
+                    </td>
+                    <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left">
+                      {formatMoney(row.rate)} {row.rateUnit === 'MANN' ? 'فی من' : 'فی کلو'}
+                    </td>
+                    <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left font-bold">
+                      {formatMoney(row.amount)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-[#FFEEE6] font-bold text-[#D9381E]">
+                  <td colSpan={2} className="p-2 border border-[#FCD6C6]">
+                    کل وزن
+                  </td>
+                  <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left">
+                    {Number(totalWeight.toFixed(3))} کلو
+                  </td>
+                  <td className="p-2 border border-[#FCD6C6]">اشیاء کا کل</td>
+                  <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left">
+                    {formatRs(itemsSubtotal, profile.currency)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+
+            <div className="border-t-2 border-[#EE5A24] pt-3 space-y-1.5 text-sm">
+              {viewingBill.labour_amount > 0 && (
+                <div className="flex justify-between">
+                  <span>مزدوری (Labour)</span>
+                  <span dir="ltr" className="font-bold">
+                    + {formatRs(viewingBill.labour_amount, profile.currency)}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between font-bold border-b border-[#FCD6C6] pb-1.5">
+                <span>موجودہ بل ٹوٹل</span>
+                <span dir="ltr">{formatRs(viewingBill.total, profile.currency)}</span>
+              </div>
+              {prevBal !== 0 && (
+                <div className="flex justify-between">
+                  <span>سابقہ بیلنس ({prevBal > 0 ? 'جمع' : 'منفی / کٹوتی'})</span>
+                  <span dir="ltr" className="font-bold">
+                    {prevBal > 0 ? '+' : '-'} {formatRs(Math.abs(prevBal), profile.currency)}
+                  </span>
+                </div>
+              )}
+              <div className="flex justify-between items-center bg-[#FFF6F2] border border-[#FCD6C6] rounded-lg px-3 py-2 font-bold text-[#D9381E] text-base">
+                <span>کل میزان (Grand Total)</span>
+                <span dir="ltr">
+                  {grandTotal < 0 ? '-' : ''}
+                  {formatRs(Math.abs(grandTotal), profile.currency)}
+                </span>
+              </div>
+              <p className="text-xs font-semibold text-[#D9381E] text-right pt-1">
+                کل میزان لفظوں میں: {grandTotal < 0 ? 'منفی ' : ''}
+                {amountToUrduWords(grandTotal)}
+              </p>
+            </div>
+
+            <div>
+              <p className="text-xs font-bold text-[#D9381E] border-b border-[#EE5A24] pb-1">
+                تفصیلات
+              </p>
+              <p className="text-xs pt-1.5">{viewingBill.notes || '—'}</p>
+            </div>
+          </div>
+        </article>
+
+        {/* Bottom Action Buttons */}
+        <div className="max-w-2xl mx-auto grid grid-cols-3 gap-2.5 no-print">
+          <button
+            type="button"
+            onClick={() => openEditBill(viewingBill)}
+            className="h-11 rounded-full bg-white border border-[#EE5A24] text-[#D9381E] hover:bg-[#FFF6F2] font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Edit3 className="w-4 h-4" />
+            Edit Bill
+          </button>
+          <button
+            type="button"
+            disabled={downloadingPdf}
+            onClick={() => void triggerPdfDownload(() => downloadBillPdf(profile, viewingBill))}
+            className="h-11 rounded-full khata-gradient text-white font-bold text-xs shadow-sm hover:brightness-95 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+          >
+            {downloadingPdf ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            Urdu PDF
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="h-11 rounded-full bg-slate-900 text-white hover:bg-slate-800 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Printer className="w-4 h-4" />
+            Print (Urdu)
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ---------- CREATE / EDIT BILL FORM (Weight in kg, Rate /kg or /Mann, Labour, Previous Balance) ----------
+  if (mode === 'form') {
+    const isEditing = editingBillId !== null;
+    const isPurchase = billType === 'PURCHASE_BILL';
+    const selectedPartyObj = allParties.find((p) => String(p.id) === partyId);
+    const autoPrevCalc = computePartyPrevBalance(selectedPartyObj, billType, editingBill);
+    const isPrevAutoSynced =
+      selectedPartyObj !== undefined &&
+      prevBalMode === autoPrevCalc.mode &&
+      String(Math.round(Number(prevBalAmount || 0) || 0)) === autoPrevCalc.absAmount;
+
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs pb-6">
+        <div className="khata-gradient text-white px-4 py-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (isEditing && viewingBillId !== null) {
+                  setEditingBillId(null);
+                  setMode('view');
+                } else {
+                  setMode('list');
+                }
+              }}
+              aria-label="Back"
+              className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <h2 className="text-lg font-bold font-display">
+              {isEditing
+                ? `Edit ${getBillLabel(billType)} #${billNumber}`
+                : isPurchase
+                  ? 'Create Purchase Bill'
+                  : 'Create Sale Bill'}
+            </h2>
+          </div>
+
+          <div className="flex items-center gap-1 bg-white/15 p-1 rounded-xl text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => handleBillTypeChange('BILL')}
+              className={`px-3 py-1 rounded-lg whitespace-nowrap cursor-pointer ${
+                billType === 'BILL' ? 'bg-white text-[#D9381E]' : 'text-white'
+              }`}
+            >
+              Sale Bill
+            </button>
+            <button
+              type="button"
+              onClick={() => handleBillTypeChange('PURCHASE_BILL')}
+              className={`px-3 py-1 rounded-lg whitespace-nowrap cursor-pointer ${
+                billType === 'PURCHASE_BILL' ? 'bg-white text-[#D9381E]' : 'text-white'
+              }`}
+            >
+              Purchase Bill
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleSaveBill} className="p-4 sm:p-6 space-y-4">
+          <div className="grid grid-cols-2 gap-3.5">
+            <div className="relative">
+              <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
+                {isPurchase ? 'Purchase Bill No.' : 'Bill Number'}
+              </label>
+              <input
+                type="text"
+                value={billNumber}
+                onChange={(e) => setBillNumber(e.target.value)}
+                className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+              />
+            </div>
+
+            <div className="relative">
+              <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
+                Date
+              </label>
+              <input
+                type="date"
+                value={billDate}
+                onChange={(e) => setBillDate(e.target.value)}
+                className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+              />
+            </div>
+          </div>
+
+          {/* Add / Select Party (All Accounts shown for both Purchase and Sale) */}
+          <div className="rounded-xl border border-slate-300 px-3.5 py-2 space-y-1.5">
+            <div className="flex items-center gap-2">
+              <select
+                value={partyId}
+                onChange={(e) => handlePartyChange(e.target.value)}
+                className="flex-1 min-w-0 h-9 text-sm font-medium text-[#D9381E] bg-transparent focus:outline-none"
+              >
+                <option value="">
+                  {isPurchase
+                    ? 'Cash Purchase (or Select Party / Account)...'
+                    : 'Add Party / Select Account (Optional for Cash)...'}
+                </option>
+                {groupedParties.CUSTOMER.length > 0 && (
+                  <optgroup label="Customers">
+                    {groupedParties.CUSTOMER.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({formatRs(Math.abs(p.balance), profile.currency)}{' '}
+                        {p.balance >= 0 ? 'Give' : 'Get'})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedParties.SUPPLIER.length > 0 && (
+                  <optgroup label="Suppliers">
+                    {groupedParties.SUPPLIER.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({formatRs(Math.abs(p.balance), profile.currency)}{' '}
+                        {p.balance >= 0 ? 'Give' : 'Get'})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {groupedParties.BANK.length > 0 && (
+                  <optgroup label="Banks">
+                    {groupedParties.BANK.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({formatRs(Math.abs(p.balance), profile.currency)}{' '}
+                        {p.balance >= 0 ? 'Give' : 'Get'})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+              {onCreateParty && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewPartyType(isPurchase ? 'SUPPLIER' : 'CUSTOMER');
+                    setPartyError(null);
+                    setAddPartyOpen(true);
+                  }}
+                  className="h-8 px-2.5 rounded-lg bg-[#FFF6F2] border border-[#FCD6C6] text-[#D9381E] hover:bg-[#FFEEE6] text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>New</span>
+                </button>
+              )}
+            </div>
+            {selectedPartyObj && (
+              <p className="text-[11px] text-slate-600 px-0.5">
+                Current Khata Balance:{' '}
+                <span
+                  className={`font-mono font-bold ${
+                    selectedPartyObj.balance >= 0 ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                  }`}
+                >
+                  {formatRs(Math.abs(selectedPartyObj.balance), profile.currency)}
+                </span>{' '}
+                ({selectedPartyObj.balance >= 0 ? 'You will give' : 'You will get'})
+              </p>
+            )}
+          </div>
+
+          {/* Weight & Rate Items Editor */}
+          <div className="rounded-xl border border-slate-300 overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowItemAdder((v) => !v)}
+              className="w-full px-3.5 py-3 flex items-center justify-between text-sm font-medium text-[#D9381E] hover:bg-[#FFF6F2] cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Scale className="w-4 h-4" />
+                Add / Edit Items by Weight ({items.length})
+                {isPurchase ? ' · Stock In' : ''}
+              </span>
+              <ChevronRight className={`w-4 h-4 transition-transform ${showItemAdder ? 'rotate-90' : ''}`} />
+            </button>
+
+            {showItemAdder && (
+              <div className="p-3 bg-[#FFF6F2] border-t border-[#FCE6DC] space-y-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {stockItems.map((st) => {
+                    const price = isPurchase
+                      ? st.purchase_price || st.sale_price
+                      : st.sale_price;
+                    return (
+                      <button
+                        key={st.id}
+                        type="button"
+                        onClick={() => addStockLine(st)}
+                        className="px-2.5 py-1.5 text-xs bg-white border border-[#FCD6C6] hover:border-[#EE5A24] rounded-lg text-slate-800 cursor-pointer"
+                      >
+                        + {st.name} ({formatRs(price, profile.currency)}/kg)
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={addBlankLine}
+                    className="px-2.5 py-1.5 text-xs bg-[#D9381E] text-white rounded-lg font-medium cursor-pointer"
+                  >
+                    + Custom Line Item
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {items.length > 0 && (
+              <div className="p-3 border-t border-slate-200 space-y-2.5 bg-slate-50/50">
+                <div className="hidden sm:grid sm:grid-cols-12 gap-2 px-1 text-[11px] font-semibold text-slate-500">
+                  <span className="col-span-4">Item Name</span>
+                  <span className="col-span-2 text-right">Weight (kg)</span>
+                  <span className="col-span-2 text-right">Rate</span>
+                  <span className="col-span-2 text-center">Per</span>
+                  <span className="col-span-1 text-right">Amount</span>
+                  <span className="col-span-1" />
+                </div>
+
+                {items.map((it, idx) => {
+                  const rowAmt = computeLineAmount(
+                    Number(it.qty || 0) || 0,
+                    Number(it.rate || 0) || 0,
+                    it.rate_unit,
+                  );
+                  return (
+                    <div
+                      key={idx}
+                      className="grid grid-cols-12 gap-2 items-center bg-white sm:bg-transparent p-2.5 sm:p-0 rounded-xl border sm:border-0 border-slate-200"
+                    >
+                      <input
+                        type="text"
+                        value={it.item_name}
+                        onChange={(e) =>
+                          setItems((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, item_name: e.target.value } : row)),
+                          )
+                        }
+                        placeholder="Item name"
+                        className="col-span-11 sm:col-span-4 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#EE5A24]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Remove item"
+                        className="col-span-1 sm:hidden flex justify-center text-slate-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+
+                      <div className="col-span-4 sm:col-span-2 relative">
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          value={it.qty}
+                          onChange={(e) =>
+                            setItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, qty: e.target.value } : row)),
+                            )
+                          }
+                          placeholder="kg"
+                          className="w-full h-9 pl-2 pr-6 text-right text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#EE5A24]"
+                        />
+                        <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] font-semibold text-slate-400 pointer-events-none">
+                          kg
+                        </span>
+                      </div>
+
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={it.rate}
+                        onChange={(e) =>
+                          setItems((prev) =>
+                            prev.map((row, i) => (i === idx ? { ...row, rate: e.target.value } : row)),
+                          )
+                        }
+                        placeholder="Rate"
+                        className="col-span-3 sm:col-span-2 h-9 px-2 text-right text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#EE5A24]"
+                      />
+
+                      <div className="col-span-3 sm:col-span-2 flex rounded-lg border border-slate-300 overflow-hidden bg-white h-9">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, rate_unit: 'KG' } : row)),
+                            )
+                          }
+                          className={`flex-1 text-[11px] font-bold cursor-pointer ${
+                            it.rate_unit === 'KG'
+                              ? 'bg-[#EE5A24] text-white'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          /kg
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, rate_unit: 'MANN' } : row)),
+                            )
+                          }
+                          className={`flex-1 text-[11px] font-bold cursor-pointer ${
+                            it.rate_unit === 'MANN'
+                              ? 'bg-[#EE5A24] text-white'
+                              : 'text-slate-600 hover:bg-slate-50'
+                          }`}
+                        >
+                          /Mann
+                        </button>
+                      </div>
+
+                      <span className="col-span-2 sm:col-span-1 text-right text-xs font-mono tabular-nums font-bold text-slate-800 truncate">
+                        {formatMoney(rowAmt)}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Remove item"
+                        className="hidden sm:flex sm:col-span-1 justify-center text-slate-400 hover:text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {/* Total Weight Underneath All Items */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 mt-1 border-t border-slate-200">
+                  <button
+                    type="button"
+                    onClick={addBlankLine}
+                    className="text-xs font-semibold text-[#D9381E] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Add Another Item
+                  </button>
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#FFF6F2] border border-[#FCD6C6] text-xs font-bold text-[#D9381E]">
+                    <Scale className="w-3.5 h-3.5" />
+                    <span>Total Weight:</span>
+                    <span className="font-mono tabular-nums">{formTotalWeight} kg</span>
+                    {formTotalWeight >= 37.324 && (
+                      <span className="text-[11px] font-medium text-slate-600">
+                        ({Math.floor(formTotalWeight / 37.324)} Mann{' '}
+                        {Number((formTotalWeight % 37.324).toFixed(3))} kg)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Direct Amount Input if 0 items */}
+          {items.length === 0 && (
+            <div className="flex items-center justify-between gap-4 py-1">
+              <span className="text-sm font-medium text-slate-600">Goods / Bill Amount</span>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={manualAmount}
+                onChange={(e) => setManualAmount(e.target.value)}
+                placeholder="Enter Amount"
+                className="w-48 h-11 px-4 text-right text-base font-bold font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+              />
+            </div>
+          )}
+
+          {/* Labour + Previous Balance (Replaces Discount & Tax) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="relative">
+              <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
+                Labour (مزدوری)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={labourAmount}
+                onChange={(e) => setLabourAmount(e.target.value)}
+                placeholder="0"
+                className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <div className="relative flex items-center gap-2">
+                <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500 z-10">
+                  Previous Balance (سابقہ بیلنس)
+                </label>
+                <div className="flex h-11 rounded-xl border border-slate-300 overflow-hidden shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPrevBalMode('ADD')}
+                    className={`px-2.5 text-xs font-bold cursor-pointer ${
+                      prevBalMode === 'ADD'
+                        ? 'bg-[#C62828] text-white'
+                        : 'bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    + Add
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPrevBalMode('DEDUCT')}
+                    className={`px-2.5 text-xs font-bold cursor-pointer ${
+                      prevBalMode === 'DEDUCT'
+                        ? 'bg-[#0E8A3E] text-white'
+                        : 'bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    − Deduct
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={prevBalAmount}
+                  onChange={(e) => setPrevBalAmount(e.target.value)}
+                  placeholder="0"
+                  className="w-full h-11 px-3 text-right text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+                />
+              </div>
+              {selectedPartyObj && (
+                <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+                  <span
+                    className={
+                      autoPrevCalc.absAmount === '0'
+                        ? 'text-slate-500'
+                        : prevBalMode === 'DEDUCT'
+                          ? 'text-[#0E8A3E] font-medium'
+                          : 'text-[#C62828] font-medium'
+                    }
+                  >
+                    {isPrevAutoSynced
+                      ? autoPrevCalc.autoLabel
+                      : 'Custom adjustment (differs from party balance)'}
+                  </span>
+                  {!isPrevAutoSynced && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrevBalMode(autoPrevCalc.mode);
+                        setPrevBalAmount(autoPrevCalc.absAmount);
+                      }}
+                      className="text-[#D9381E] font-semibold hover:underline shrink-0 cursor-pointer"
+                    >
+                      Auto
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Live Bill Totals Breakdown */}
+          <div className="rounded-xl bg-[#FFF6F2] border border-[#FCD6C6] p-3.5 space-y-1.5 text-xs">
+            {items.length > 0 && (
+              <div className="flex justify-between text-slate-700 font-medium">
+                <span>Total Weight</span>
+                <span className="font-mono tabular-nums font-bold text-[#D9381E]">
+                  {formTotalWeight} kg
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between text-slate-600">
+              <span>Items Subtotal</span>
+              <span className="font-mono tabular-nums font-medium text-slate-900">
+                {formatRs(formItemsSubtotal, profile.currency)}
+              </span>
+            </div>
+            {formLabour > 0 && (
+              <div className="flex justify-between text-slate-600">
+                <span>Labour (+)</span>
+                <span className="font-mono tabular-nums font-semibold text-slate-900">
+                  + {formatRs(formLabour, profile.currency)}
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between text-slate-800 font-semibold pt-1 border-t border-[#FCE6DC]">
+              <span>Current Bill Total</span>
+              <span className="font-mono tabular-nums">
+                {formatRs(formCurrentBillTotal, profile.currency)}
+              </span>
+            </div>
+            {formSignedPrevBalance !== 0 && (
+              <div className="flex justify-between">
+                <span className="text-slate-600">
+                  Previous Balance ({formSignedPrevBalance > 0 ? 'Added' : 'Deducted'})
+                </span>
+                <span
+                  className={`font-mono tabular-nums font-bold ${
+                    formSignedPrevBalance > 0 ? 'text-[#C62828]' : 'text-[#0E8A3E]'
+                  }`}
+                >
+                  {formSignedPrevBalance > 0 ? '+' : '-'}{' '}
+                  {formatRs(Math.abs(formSignedPrevBalance), profile.currency)}
+                </span>
+              </div>
+            )}
+            <div className="flex justify-between items-center pt-1.5 border-t border-[#FCD6C6]">
+              <span className="text-sm font-bold text-[#D9381E]">Grand Total</span>
+              <span className="text-lg font-bold font-mono tabular-nums text-[#D9381E]">
+                {formGrandTotal < 0 ? '-' : ''}
+                {formatRs(Math.abs(formGrandTotal), profile.currency)}
+              </span>
+            </div>
+            <p className="text-right text-[11px] font-medium text-[#D9381E]">
+              {formGrandTotal < 0 ? 'Minus ' : ''}
+              {amountToWords(formGrandTotal)}
+            </p>
+          </div>
+
+          {/* Attach Voice Note */}
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-300">
+            <span className="text-sm font-medium text-[#D9381E]">Attach Voice Note</span>
+            <button
+              type="button"
+              onClick={handleVoiceNote}
+              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${
+                listening ? 'bg-red-600 text-white' : 'text-[#D9381E] hover:bg-orange-50'
+              }`}
+            >
+              {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            </button>
+          </div>
+
+          {/* Enter Details */}
+          <input
+            type="text"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Enter details..."
+            className="w-full h-11 px-3.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+          />
+
+          {/* Attach Photos & PDF Files (AI Scan) */}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*,.pdf"
+            onChange={handleImageAttachAndScan}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            className="w-full h-11 px-3.5 rounded-xl border border-slate-300 flex items-center justify-between text-sm text-slate-600 hover:bg-slate-50 cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2 truncate">
+              {scanningImg ? (
+                <Loader2 className="w-4 h-4 text-[#D9381E] animate-spin shrink-0" />
+              ) : (
+                <Paperclip className="w-4 h-4 text-[#D9381E] shrink-0" />
+              )}
+              {scanningImg
+                ? 'Scanning bill with Gemini AI...'
+                : attachmentLabel || 'Attach Photos & PDF Files (AI Auto-Scan)'}
+            </span>
+            <Sparkles className="w-4 h-4 text-orange-500 shrink-0" />
+          </button>
+
+          {error && <p className="text-xs font-medium text-red-700">{error}</p>}
+
+          <button
+            type="submit"
+            disabled={saving || formCurrentBillTotal <= 0}
+            className="w-full h-12 rounded-full khata-gradient hover:brightness-95 text-white font-bold text-sm tracking-wide shadow-md cursor-pointer disabled:opacity-35 transition-all"
+          >
+            {saving ? (isEditing ? 'UPDATING BILL...' : 'SAVING BILL...') : isEditing ? 'UPDATE BILL' : 'SAVE'}
+          </button>
+        </form>
+
+        {/* Quick Add Party Account Modal */}
+        {addPartyOpen && (
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white w-full max-w-md rounded-3xl overflow-hidden shadow-xl">
+              <div className="khata-gradient text-white px-5 py-4 flex items-center justify-between">
+                <h3 className="text-base font-bold font-display">Add New Party Account</h3>
+                <button
+                  type="button"
+                  onClick={() => setAddPartyOpen(false)}
+                  aria-label="Close"
+                  className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleCreateNewParty} className="p-5 space-y-3.5">
+                <div className="grid grid-cols-3 gap-2">
+                  {(['CUSTOMER', 'SUPPLIER', 'BANK'] as PartyType[]).map((pt) => (
+                    <button
+                      key={pt}
+                      type="button"
+                      onClick={() => setNewPartyType(pt)}
+                      className={`py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
+                        newPartyType === pt
+                          ? 'border-[#EE5A24] bg-[#FFF6F2] text-[#D9381E]'
+                          : 'border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {pt.charAt(0) + pt.slice(1).toLowerCase()}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  required
+                  value={newPartyName}
+                  onChange={(e) => setNewPartyName(e.target.value)}
+                  placeholder="Party / Account Name"
+                  className="w-full h-11 px-3.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+                />
+                <input
+                  type="text"
+                  value={newPartyPhone}
+                  onChange={(e) => setNewPartyPhone(e.target.value)}
+                  placeholder="Phone Number (Optional)"
+                  className="w-full h-11 px-3.5 text-sm border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+                />
+                {partyError && <p className="text-xs font-medium text-red-700">{partyError}</p>}
+                <button
+                  type="submit"
+                  disabled={creatingParty}
+                  className="w-full h-11 rounded-full khata-gradient text-white font-bold text-sm shadow-md cursor-pointer disabled:opacity-50"
+                >
+                  {creatingParty ? 'Adding Account...' : 'Save & Select Account'}
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---------- BILL BOOK LIST ----------
+  const exportBillsPdf = () => {
+    const tabLabel = billTab === 'PURCHASE_BILL' ? 'Purchase Bills' : 'Sale Bills';
+    void triggerPdfDownload(() => downloadBillBookPdf(profile, filteredBills, tabLabel));
+  };
+
+  return (
+    <div className="space-y-4 pb-24 lg:pb-6">
+      <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs">
+        <div className="khata-gradient text-white px-4 pt-4 pb-12">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={onBackHome}
+                aria-label="Back to Home"
+                className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h2 className="text-xl font-bold font-display truncate">Bill Book</h2>
+              <span className="hidden sm:inline-block px-3 py-1 rounded-full bg-white text-slate-900 font-mono text-xs font-semibold">
+                {profile.phone}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenStockBook}
+              className="h-9 px-4 rounded-full bg-[#FDB913] text-slate-900 font-bold text-xs tracking-wide hover:brightness-95 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              STOCK BOOK
+            </button>
+          </div>
+
+          <div className="mt-4 flex items-center gap-6 overflow-x-auto text-sm font-medium">
+            {[
+              { id: 'BILL', label: 'Sale Bills' },
+              { id: 'PURCHASE_BILL', label: 'Purchase Bills' },
+            ].map((tab) => {
+              const active = billTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setBillTab(tab.id as 'BILL' | 'PURCHASE_BILL')}
+                  className={`pb-2 whitespace-nowrap shrink-0 border-b-3 transition-colors cursor-pointer ${
+                    active
+                      ? 'border-[#FDB913] text-white font-semibold'
+                      : 'border-transparent text-white/80 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Floating Summary + Date Filters */}
+        <div className="px-4 -mt-8 pb-4 space-y-3">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between gap-3">
+            <span className="text-sm text-slate-600">
+              {billTab === 'PURCHASE_BILL' ? 'Total purchase' : 'Total sale'}
+            </span>
+            <span
+              className={`text-xl font-bold font-mono tabular-nums ${
+                billTab === 'PURCHASE_BILL' ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+              }`}
+            >
+              {formatRs(totalSales, profile.currency)}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <label className="px-3.5 py-2.5 flex items-center gap-2 border-r border-slate-200 cursor-pointer">
+              <Calendar className="w-4 h-4 text-[#D9381E] shrink-0" />
+              <div className="min-w-0 flex-1">
+                <span className="block text-[10px] text-slate-400">Start Date</span>
+                <input
+                  type="date"
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className="w-full text-xs font-medium text-[#D9381E] bg-transparent focus:outline-none"
+                />
+              </div>
+            </label>
+            <label className="px-3.5 py-2.5 flex items-center gap-2 cursor-pointer">
+              <Calendar className="w-4 h-4 text-[#D9381E] shrink-0" />
+              <div className="min-w-0 flex-1">
+                <span className="block text-[10px] text-slate-400">End Date</span>
+                <input
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="w-full text-xs font-medium text-[#D9381E] bg-transparent focus:outline-none"
+                />
+              </div>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      {/* Search & Urdu PDF Export */}
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search bills..."
+            className="w-full h-11 pl-10 pr-4 text-sm bg-white border border-slate-200 rounded-2xl focus:outline-none focus:border-[#EE5A24]"
+          />
+        </div>
+        <button
+          type="button"
+          disabled={downloadingPdf}
+          onClick={exportBillsPdf}
+          className="h-11 px-3.5 rounded-2xl bg-[#FFF6F2] border border-[#FCD6C6] text-[#D9381E] hover:bg-[#FFEEE6] inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer shrink-0 disabled:opacity-60"
+          aria-label="Download Urdu PDF Report"
+          title="Download Urdu PDF Report"
+        >
+          {downloadingPdf ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <FileText className="w-4 h-4" />
+          )}
+          <span>Urdu PDF</span>
+        </button>
+      </div>
+
+      {error && (
+        <div className="px-4 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+          {error}
+        </div>
+      )}
+
+      {/* Bills List */}
+      <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+        {filteredBills.length === 0 ? (
+          <div className="p-8 text-center space-y-2">
+            <p className="text-sm font-semibold text-slate-900">
+              {billTab === 'PURCHASE_BILL' ? 'No purchase bills recorded' : 'No bills recorded'}
+            </p>
+            <p className="text-xs text-slate-500">
+              {billTab === 'PURCHASE_BILL'
+                ? 'Tap Create Purchase Bill below to record a supplier purchase and update Stock Book.'
+                : 'Tap Create New Bill below to generate a sale bill.'}
+            </p>
+          </div>
+        ) : (
+          filteredBills.map((b) => (
+            <div
+              key={b.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => openViewBill(b)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openViewBill(b);
+                }
+              }}
+              className="w-full text-left px-4 py-3.5 hover:bg-[#FFF6F2]/60 transition-colors cursor-pointer"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="text-sm font-bold text-slate-900">
+                      {b.bill_type === 'PURCHASE_BILL' ? 'Purchase Bill' : 'Bill'} # {b.bill_number}
+                    </p>
+                    {b.total_weight > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-orange-50 border border-orange-100 text-[10px] font-semibold text-[#D9381E] font-mono">
+                        {b.total_weight} kg
+                      </span>
+                    )}
+                    {b.labour_amount > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-semibold text-slate-600">
+                        Labour +{formatRs(b.labour_amount, profile.currency)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    {formatKhataDate(b.bill_date)} · {b.bill_time}
+                  </p>
+                  <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#D9381E]">
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{b.party_name}</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col items-end gap-2 shrink-0">
+                  <div className="text-right">
+                    <p
+                      className={`text-base font-bold font-mono tabular-nums ${
+                        b.bill_type === 'PURCHASE_BILL' ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                      }`}
+                    >
+                      {formatRs(b.total, profile.currency)}
+                    </p>
+                    {b.previous_balance !== 0 && (
+                      <p className="text-[10px] font-mono text-slate-500">
+                        Grand: {formatRs(b.grand_total, profile.currency)}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openViewBill(b);
+                      }}
+                      title="View Bill"
+                      className="h-7 px-2 rounded-lg bg-[#FFF6F2] border border-[#FCD6C6] text-[#D9381E] hover:bg-[#FFEEE6] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Eye className="w-3 h-3" />
+                      View
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditBill(b);
+                      }}
+                      title="Edit Bill"
+                      className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Edit3 className="w-3 h-3" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      disabled={downloadingPdf}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void triggerPdfDownload(() => downloadBillPdf(profile, b));
+                      }}
+                      title="Download Urdu PDF"
+                      aria-label="Download Urdu PDF"
+                      className="w-7 h-7 rounded-lg bg-[#FFF6F2] border border-[#FCD6C6] text-[#D9381E] hover:bg-[#FFEEE6] flex items-center justify-center cursor-pointer disabled:opacity-60"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Create New Bill CTA */}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={openCreate}
+          className="h-12 px-5 rounded-full khata-gradient text-white font-bold text-xs tracking-wide shadow-lg shadow-orange-600/25 inline-flex items-center gap-2 hover:brightness-95 active:scale-95 transition-all cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          {billTab === 'PURCHASE_BILL' ? 'CREATE PURCHASE BILL' : 'CREATE NEW BILL'}
+        </button>
+      </div>
+    </div>
+  );
+};

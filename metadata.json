@@ -1,0 +1,6 @@
+{
+  "name": "LedgerVoice",
+  "description": "Double-entry accounting system controlled by voice and natural language AI commands with real-time Trial Balance, P&L, and Balance Sheet reporting.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

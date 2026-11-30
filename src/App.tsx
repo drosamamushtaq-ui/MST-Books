@@ -1,0 +1,908 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  BarChart3,
+  BookOpen,
+  ChevronRight,
+  CreditCard,
+  FileText,
+  Home,
+  LayoutGrid,
+  ListPlus,
+  Menu,
+  Package,
+  QrCode,
+  Receipt,
+  Sparkles,
+  Users,
+  Wallet,
+  WifiOff,
+} from 'lucide-react';
+import { AllTransactionsView } from './components/AllTransactionsView.tsx';
+import { BillBookViews } from './components/BillBookViews.tsx';
+import { CalculatorEntryScreen } from './components/CalculatorEntryScreen.tsx';
+import { ChoiceBottomSheet } from './components/ChoiceBottomSheet.tsx';
+import { FinancialViews, type ReportTab } from './components/FinancialViews.tsx';
+import { NewEntryView } from './components/NewEntryView.tsx';
+import {
+  BusinessProfileModal,
+  CashbookView,
+  ExpenseView,
+  PaymentCollectModal,
+  StaffView,
+  StockBookView,
+} from './components/KhataModules.tsx';
+import { PartyViews } from './components/PartyViews.tsx';
+import { PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { VoiceAssistantPanel } from './components/VoiceAssistantPanel.tsx';
+import type {
+  AccountType,
+  AiExtractedTransaction,
+  BatchPartyEntryPayload,
+  BusinessProfile,
+  ChatTurn,
+  DashboardData,
+  PartySummary,
+  PartyType,
+} from './types/accounting.ts';
+import { formatRs } from './utils/format.ts';
+
+type ScreenView =
+  | 'home'
+  | 'party'
+  | 'new-entry'
+  | 'bills'
+  | 'cashbook'
+  | 'stock'
+  | 'staff'
+  | 'expense'
+  | 'transactions'
+  | 'reports'
+  | 'calculator';
+
+export default function App() {
+  const [screen, setScreen] = useState<ScreenView>('home');
+  const [reportTab, setReportTab] = useState<ReportTab>('pl');
+  const [dashData, setDashData] = useState<DashboardData | null>(null);
+  const [loadingDash, setLoadingDash] = useState(true);
+
+  const [selectedPartyId, setSelectedPartyId] = useState<number | null>(null);
+
+  // Choice Sheet -> Calculator Flow
+  const [choiceSheet, setChoiceSheet] = useState<{
+    open: boolean;
+    party: PartySummary | null;
+    direction: 'GAVE' | 'GOT';
+  }>({ open: false, party: null, direction: 'GOT' });
+
+  const [calcState, setCalcState] = useState<{
+    party: PartySummary;
+    direction: 'GAVE' | 'GOT';
+    initialAmount?: number;
+    initialMemo?: string;
+    initialDate?: string;
+  } | null>(null);
+
+  // Modals
+  const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [paymentModalMode, setPaymentModalMode] = useState<'POS' | 'QR' | null>(null);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+
+  // AI Assistant state
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [mode, setMode] = useState<'ai' | 'offline'>('ai');
+  const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+
+  const refreshDashboard = useCallback(async () => {
+    try {
+      const res = await fetch('/api/dashboard');
+      if (!res.ok) throw new Error('Failed to load Khata dashboard.');
+      const data = (await res.json()) as DashboardData;
+      setDashData(data);
+    } finally {
+      setLoadingDash(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDashboard();
+  }, [refreshDashboard]);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  const speak = useCallback(
+    (text: string) => {
+      if (!ttsEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(text);
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Ignore TTS unsupported environments
+      }
+    },
+    [ttsEnabled],
+  );
+
+  const nowTime = () =>
+    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  const handleSendCommand = async (command: string) => {
+    const userTurn: ChatTurn = {
+      id: `user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: 'user',
+      text: command,
+      timestamp: nowTime(),
+    };
+    setTurns((prev) => [...prev, userTurn]);
+    setIsProcessing(true);
+
+    try {
+      const res = await fetch('/api/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command, mode }),
+      });
+      const data = await res.json();
+
+      if (!res.ok || !data.ok) {
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'error',
+            text: data.reply || 'Command execution failed.',
+            timestamp: nowTime(),
+            mode,
+          },
+        ]);
+      } else {
+        setTurns((prev) => [
+          ...prev,
+          {
+            id: `ai-${Date.now()}`,
+            role: 'assistant',
+            text: data.reply,
+            timestamp: nowTime(),
+            mode,
+            toolsUsed: data.toolsUsed,
+          },
+        ]);
+        speak(data.reply);
+        await refreshDashboard();
+      }
+    } catch (err) {
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `err-${Date.now()}`,
+          role: 'error',
+          text: err instanceof Error ? err.message : 'Network error reaching server.',
+          timestamp: nowTime(),
+          mode,
+        },
+      ]);
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const apiPost = async <T = unknown>(url: string, body: unknown): Promise<T> => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || 'Request failed.');
+    }
+    await refreshDashboard();
+    return data as T;
+  };
+
+  const apiPut = async <T = unknown>(url: string, body: unknown): Promise<T> => {
+    const res = await fetch(url, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || 'Update failed.');
+    }
+    await refreshDashboard();
+    return data as T;
+  };
+
+  const apiDelete = async <T = unknown>(url: string): Promise<T> => {
+    const res = await fetch(url, { method: 'DELETE' });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      throw new Error(data.error || 'Delete failed.');
+    }
+    await refreshDashboard();
+    return data as T;
+  };
+
+  const profile: BusinessProfile = dashData?.profile ?? {
+    business_name: 'Mushtaq Ahmad Traders',
+    owner_name: 'Mushtaq Ahmad',
+    phone: '03047337981',
+    currency: 'Rs',
+    address: '',
+  };
+
+  const partyTotals = useMemo(() => {
+    let give = 0;
+    let get = 0;
+    for (const p of dashData?.parties ?? []) {
+      if (p.balance >= 0) give += p.balance;
+      else get += Math.abs(p.balance);
+    }
+    return { give, get };
+  }, [dashData]);
+
+  const navigateTo = (target: ScreenView) => {
+    if (target !== 'party') {
+      setSelectedPartyId(null);
+    }
+    setScreen(target);
+  };
+
+  const khataTiles: Array<{
+    id: ScreenView;
+    label: string;
+    icon: typeof Users;
+    badge?: string;
+  }> = [
+    { id: 'party', label: 'Party', icon: Users },
+    { id: 'new-entry', label: 'New Entry', icon: ListPlus },
+    { id: 'cashbook', label: 'Cash', icon: Wallet },
+    { id: 'stock', label: 'Stock', icon: Package },
+    { id: 'bills', label: 'Bills', icon: Receipt },
+    { id: 'staff', label: 'Staff', icon: BookOpen },
+    { id: 'expense', label: 'Expense', icon: FileText },
+    { id: 'transactions', label: 'All Entries', icon: LayoutGrid },
+    { id: 'reports', label: 'Reports', icon: BarChart3 },
+  ];
+
+  const sidebarItems: Array<{ id: ScreenView; label: string; icon: typeof Home }> = [
+    { id: 'home', label: 'Home Hub', icon: Home },
+    { id: 'party', label: 'Party Khata', icon: Users },
+    { id: 'new-entry', label: 'New Entry', icon: ListPlus },
+    { id: 'bills', label: 'Bill Book', icon: Receipt },
+    { id: 'cashbook', label: 'Cashbook', icon: Wallet },
+    { id: 'stock', label: 'Stock Book', icon: Package },
+    { id: 'staff', label: 'Staff & Payroll', icon: BookOpen },
+    { id: 'expense', label: 'Expenses', icon: FileText },
+    { id: 'transactions', label: 'All Transactions', icon: LayoutGrid },
+    { id: 'reports', label: 'Financial Reports', icon: BarChart3 },
+  ];
+
+  const summary = dashData?.reports.summary;
+
+  return (
+    <div className="min-h-screen bg-[#F5F6F8] text-slate-900 flex">
+      {/* Desktop Sidebar (Expands cleanly on >= lg without collapsing to a phone strip) */}
+      <aside className="hidden lg:flex lg:w-64 shrink-0 bg-white border-r border-slate-200 flex-col sticky top-0 h-screen no-print">
+        <div className="p-4 border-b border-slate-200">
+          <button
+            type="button"
+            onClick={() => setProfileModalOpen(true)}
+            className="w-full px-3 py-2.5 rounded-2xl border border-slate-200 hover:border-[#EE5A24] bg-slate-50/70 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl khata-gradient text-white flex items-center justify-center shrink-0">
+                <Menu className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 truncate font-display">
+                  {profile.owner_name}
+                </p>
+                <p className="text-[11px] font-mono text-slate-500 truncate">{profile.phone}</p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+          </button>
+        </div>
+
+        <nav aria-label="Primary Khata Navigation" className="flex-1 overflow-y-auto p-3 space-y-1">
+          {sidebarItems.map((item) => {
+            const Icon = item.icon;
+            const active = screen === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateTo(item.id)}
+                className={`w-full px-3.5 py-2.5 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-orange-50 text-[#D9381E] font-semibold'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#D9381E]' : 'text-slate-400'}`} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-slate-200 space-y-2">
+          <PWAInstallButton />
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="flex-1 min-w-0">
+        {!isOnline && (
+          <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs font-medium text-amber-900 flex items-center justify-center gap-2 no-print">
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>You are offline. Cached Khata views remain available; server sync resumes when online.</span>
+          </div>
+        )}
+        <div className="max-w-5xl mx-auto p-3 sm:p-5 lg:p-6">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={screen + (selectedPartyId ? `-${selectedPartyId}` : '')}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            >
+              {/* HOME HUB (Screenshot 8) */}
+              {screen === 'home' && (
+                <div className="space-y-6 pb-24 lg:pb-6">
+                  {/* Top Pill Header matching Screenshot 8 */}
+                  <div className="flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setProfileModalOpen(true)}
+                      className="h-11 px-4 rounded-full bg-white border border-slate-200 shadow-2xs inline-flex items-center gap-2.5 hover:border-orange-300 transition-colors cursor-pointer max-w-[260px] sm:max-w-sm"
+                    >
+                      <Menu className="w-4 h-4 text-[#D9381E] shrink-0" />
+                      <span className="text-sm font-semibold text-slate-900 truncate font-display">
+                        {profile.owner_name}
+                      </span>
+                    </button>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <PWAInstallButton compact />
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('reports')}
+                        aria-label="Open Financial Reports"
+                        className="w-10 h-10 rounded-full bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 flex items-center justify-center shadow-2xs cursor-pointer"
+                      >
+                        <BarChart3 className="w-4 h-4 text-[#D9381E]" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Desktop Quick Financial Strip */}
+                  <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('party')}
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
+                    >
+                      <p className="text-xs text-slate-500">You will give</p>
+                      <p className="text-lg font-bold font-mono tabular-nums text-[#0E8A3E] mt-1">
+                        {formatRs(partyTotals.give, profile.currency)}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('party')}
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
+                    >
+                      <p className="text-xs text-slate-500">You will get</p>
+                      <p className="text-lg font-bold font-mono tabular-nums text-[#C62828] mt-1">
+                        {formatRs(partyTotals.get, profile.currency)}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('cashbook')}
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
+                    >
+                      <p className="text-xs text-slate-500">Cash in Hand</p>
+                      <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
+                        {formatRs(summary?.cash, profile.currency)}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReportTab('pl');
+                        navigateTo('reports');
+                      }}
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
+                    >
+                      <p className="text-xs text-slate-500">Net Profit / Loss</p>
+                      <p
+                        className={`text-lg font-bold font-mono tabular-nums mt-1 ${
+                          (summary?.net_income ?? 0) >= 0 ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                        }`}
+                      >
+                        {(summary?.net_income ?? 0) < 0 ? '-' : ''}
+                        {formatRs(summary?.net_income, profile.currency)}
+                      </p>
+                    </button>
+                  </section>
+
+                  {/* KHATA Section matching Screenshot 8 */}
+                  <section className="space-y-2.5">
+                    <div className="flex items-center justify-between px-1">
+                      <h1 className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
+                        KHATA
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('transactions')}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer"
+                      >
+                        <BarChart3 className="w-3.5 h-3.5" />
+                        View Dashboard
+                      </button>
+                    </div>
+
+                    <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-4 sm:p-5">
+                      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+                        {khataTiles.map((tile) => {
+                          const Icon = tile.icon;
+                          return (
+                            <button
+                              key={tile.id}
+                              type="button"
+                              onClick={() => navigateTo(tile.id)}
+                              className="group p-3.5 rounded-2xl bg-[#FFF6F2] border border-[#FCE6DC] hover:border-[#EE5A24] hover:bg-[#FFEEE6] flex flex-col items-center justify-center gap-2 transition-all active:scale-[0.97] cursor-pointer"
+                            >
+                              <Icon className="w-7 h-7 text-[#EE5A24] group-hover:scale-105 transition-transform" />
+                              <span className="text-xs sm:text-sm font-medium text-slate-800 text-center leading-tight">
+                                {tile.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* PAYMENTS Section matching Screenshot 8 */}
+                  <section className="space-y-2.5">
+                    <h2 className="text-xs font-semibold tracking-wider text-slate-500 uppercase px-1">
+                      PAYMENTS
+                    </h2>
+                    <div className="grid grid-cols-2 gap-3.5">
+                      <button
+                        type="button"
+                        onClick={() => setPaymentModalMode('POS')}
+                        className="khata-card-dark text-white rounded-3xl p-5 text-left flex flex-col justify-between min-h-[155px] shadow-md hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer"
+                      >
+                        <div className="flex items-start justify-between">
+                          <div className="w-11 h-11 rounded-2xl bg-[#FDB913]/15 border border-[#FDB913]/30 flex items-center justify-center">
+                            <CreditCard className="w-6 h-6 text-[#FDB913]" />
+                          </div>
+                          <ChevronRight className="w-5 h-5 text-white/80" />
+                        </div>
+                        <div className="mt-4">
+                          <p className="text-lg font-bold font-display">POS</p>
+                          <p className="text-xs text-white/75 mt-0.5 leading-snug">
+                            Accept card payments & post directly to Cashbook.
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setPaymentModalMode('QR')}
+                        className="khata-card-dark text-white rounded-3xl p-5 text-left flex flex-col justify-between min-h-[155px] shadow-md hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer"
+                      >
+                        <div className="flex items-start justify-between">
+                          <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center">
+                            <QrCode className="w-6 h-6 text-white" />
+                          </div>
+                          <ChevronRight className="w-5 h-5 text-white/80" />
+                        </div>
+                        <div className="mt-4">
+                          <p className="text-lg font-bold font-display">QR</p>
+                          <p className="text-xs text-white/75 mt-0.5 leading-snug">
+                            Share your business QR and record instant receipts.
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* ACCOUNTING & REPORTS SHORTCUTS */}
+                  <section className="space-y-2.5">
+                    <h2 className="text-xs font-semibold tracking-wider text-slate-500 uppercase px-1">
+                      ACCOUNTING & REPORTS
+                    </h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('transactions')}
+                        className="w-full p-4 rounded-3xl bg-[#FFF6F2] border border-[#FCE6DC] hover:border-[#EE5A24] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="w-12 h-12 rounded-2xl bg-white border border-orange-200 flex items-center justify-center shrink-0">
+                            <LayoutGrid className="w-6 h-6 text-[#D9381E]" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900">ALL TRANSACTIONS</p>
+                            <p className="text-xs text-slate-600 truncate">
+                              Unified feed of Party, Bill, Cash & Expense entries
+                            </p>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-[#D9381E] shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReportTab('pl');
+                          navigateTo('reports');
+                        }}
+                        className="w-full p-4 rounded-3xl bg-[#FFF6F2] border border-[#FCE6DC] hover:border-[#EE5A24] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="w-12 h-12 rounded-2xl bg-white border border-orange-200 flex items-center justify-center shrink-0">
+                            <BarChart3 className="w-6 h-6 text-[#D9381E]" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900">FINANCIAL REPORTS & P&L</p>
+                            <p className="text-xs text-slate-600 truncate">
+                              View Income Statement, Balance Sheet & Trial Balance
+                            </p>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-[#D9381E] shrink-0" />
+                      </button>
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {/* PARTY LIST & PARTY LEDGER */}
+              {screen === 'party' && (
+                <PartyViews
+                  profile={profile}
+                  parties={dashData?.parties ?? []}
+                  transactions={dashData?.party_transactions ?? []}
+                  selectedPartyId={selectedPartyId}
+                  onSelectParty={setSelectedPartyId}
+                  onBackHome={() => navigateTo('home')}
+                  onOpenAllTransactions={() => navigateTo('transactions')}
+                  onOpenChoiceSheet={(party, direction) =>
+                    setChoiceSheet({ open: true, party, direction })
+                  }
+                  onCreateParty={async (payload: {
+                    name: string;
+                    phone?: string;
+                    party_type: PartyType;
+                    opening_balance?: number;
+                    opening_direction?: 'GAVE' | 'GOT';
+                  }) => {
+                    const res = await apiPost<{ party: PartySummary }>('/api/parties', payload);
+                    return res.party;
+                  }}
+                  onUpdateParty={async (id, payload) => {
+                    await apiPut(`/api/parties/${id}`, payload);
+                  }}
+                />
+              )}
+
+              {/* NEW ENTRY (VOUCHER-STYLE PARTY DEBIT/CREDIT LIST) */}
+              {screen === 'new-entry' && (
+                <NewEntryView
+                  profile={profile}
+                  parties={dashData?.parties ?? []}
+                  accounts={dashData?.accounts ?? []}
+                  partyTransactions={dashData?.party_transactions ?? []}
+                  onBackHome={() => navigateTo('home')}
+                  onSelectParty={(pid) => {
+                    setSelectedPartyId(pid);
+                    setScreen('party');
+                  }}
+                  onOpenAllTransactions={() => navigateTo('transactions')}
+                  onSaveBatch={async (payload: BatchPartyEntryPayload) => {
+                    return await apiPost<{ batch_ref: string; count: number }>(
+                      '/api/parties/batch-transactions',
+                      payload,
+                    );
+                  }}
+                  onCreateParty={async (payload: {
+                    name: string;
+                    phone?: string;
+                    party_type: PartyType;
+                    opening_balance?: number;
+                    opening_direction?: 'GAVE' | 'GOT';
+                  }) => {
+                    const res = await apiPost<{ party: PartySummary }>('/api/parties', payload);
+                    return res.party;
+                  }}
+                />
+              )}
+
+              {/* CALCULATOR KEYPAD ENTRY SCREEN */}
+              {screen === 'calculator' && calcState && (
+                <CalculatorEntryScreen
+                  direction={calcState.direction}
+                  partyName={calcState.party.name}
+                  accounts={dashData?.accounts ?? []}
+                  stockItems={dashData?.stock ?? []}
+                  initialAmount={calcState.initialAmount}
+                  initialMemo={calcState.initialMemo}
+                  initialDate={calcState.initialDate}
+                  onBack={() => {
+                    setSelectedPartyId(calcState.party.id);
+                    setScreen('party');
+                    setCalcState(null);
+                  }}
+                  onSave={async (payload) => {
+                    await apiPost(`/api/parties/${calcState.party.id}/transactions`, {
+                      ...payload,
+                      direction: calcState.direction,
+                      source_type: calcState.initialAmount ? 'VOICE' : 'MANUAL',
+                    });
+                    setSelectedPartyId(calcState.party.id);
+                    setScreen('party');
+                    setCalcState(null);
+                  }}
+                />
+              )}
+
+              {/* BILL BOOK */}
+              {screen === 'bills' && (
+                <BillBookViews
+                  profile={profile}
+                  bills={dashData?.bills ?? []}
+                  parties={dashData?.parties ?? []}
+                  stockItems={dashData?.stock ?? []}
+                  onBackHome={() => navigateTo('home')}
+                  onOpenStockBook={() => navigateTo('stock')}
+                  onCreateBill={async (payload) => {
+                    await apiPost('/api/bills', payload);
+                  }}
+                  onUpdateBill={async (id, payload) => {
+                    await apiPut(`/api/bills/${id}`, payload);
+                  }}
+                  onDeleteBill={async (id) => {
+                    await apiDelete(`/api/bills/${id}`);
+                  }}
+                  onCreateParty={async (payload: {
+                    name: string;
+                    phone?: string;
+                    party_type: PartyType;
+                  }) => {
+                    const res = await apiPost<{ party: PartySummary }>('/api/parties', payload);
+                    return res.party;
+                  }}
+                />
+              )}
+
+              {/* CASHBOOK */}
+              {screen === 'cashbook' && (
+                <CashbookView
+                  profile={profile}
+                  entries={dashData?.cashbook ?? []}
+                  accounts={dashData?.accounts ?? []}
+                  onBackHome={() => navigateTo('home')}
+                  onAddEntry={async (payload) => {
+                    await apiPost('/api/cashbook', payload);
+                  }}
+                />
+              )}
+
+              {/* STOCK BOOK */}
+              {screen === 'stock' && (
+                <StockBookView
+                  profile={profile}
+                  items={dashData?.stock ?? []}
+                  onBackHome={() => navigateTo('home')}
+                  onCreateItem={async (payload) => {
+                    await apiPost('/api/stock', payload);
+                  }}
+                  onAdjustStock={async (id, delta, memo) => {
+                    await apiPost(`/api/stock/${id}/adjust`, { delta, memo });
+                  }}
+                />
+              )}
+
+              {/* STAFF & PAYROLL */}
+              {screen === 'staff' && (
+                <StaffView
+                  profile={profile}
+                  staff={dashData?.staff ?? []}
+                  payments={dashData?.staff_payments ?? []}
+                  onBackHome={() => navigateTo('home')}
+                  onAddStaff={async (payload) => {
+                    await apiPost('/api/staff', payload);
+                  }}
+                  onPayStaff={async (staffId, payload) => {
+                    await apiPost(`/api/staff/${staffId}/pay`, payload);
+                  }}
+                />
+              )}
+
+              {/* EXPENSE BOOK */}
+              {screen === 'expense' && (
+                <ExpenseView
+                  profile={profile}
+                  expenses={dashData?.expenses ?? []}
+                  accounts={dashData?.accounts ?? []}
+                  onBackHome={() => navigateTo('home')}
+                  onAddExpense={async (payload) => {
+                    await apiPost('/api/expenses', payload);
+                  }}
+                />
+              )}
+
+              {/* ALL TRANSACTIONS */}
+              {screen === 'transactions' && (
+                <AllTransactionsView
+                  profile={profile}
+                  transactions={dashData?.all_transactions ?? []}
+                  onBack={() => navigateTo('home')}
+                  onOpenProfitLoss={() => {
+                    setReportTab('pl');
+                    navigateTo('reports');
+                  }}
+                  onSelectParty={(pid) => {
+                    setSelectedPartyId(pid);
+                    setScreen('party');
+                  }}
+                />
+              )}
+
+              {/* FINANCIAL REPORTS */}
+              {screen === 'reports' && (
+                <FinancialViews
+                  activeTab={reportTab}
+                  onTabChange={setReportTab}
+                  data={dashData}
+                  loading={loadingDash}
+                  onBack={() => navigateTo('home')}
+                  onReverseEntry={async (entryId) => {
+                    await apiPost(`/api/entries/${entryId}/reverse`, {});
+                  }}
+                  onCreateAccount={async (code, name, acctType) => {
+                    await apiPost('/api/accounts', { code, name, acct_type: acctType });
+                  }}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </main>
+
+      {/* Mobile Bottom Dock + Floating AI Sparkle FAB matching Screenshot 8 (hidden on calculator & party detail sticky bar) */}
+      {screen !== 'calculator' && !(screen === 'party' && selectedPartyId !== null) && (
+        <div className="lg:hidden fixed bottom-3 left-3 right-18 z-30 h-14 px-1.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200 shadow-lg flex items-center justify-around no-print">
+          {[
+            { id: 'home' as ScreenView, label: 'Home', icon: Home },
+            { id: 'party' as ScreenView, label: 'Party', icon: Users },
+            { id: 'new-entry' as ScreenView, label: 'New Entry', icon: ListPlus },
+            { id: 'bills' as ScreenView, label: 'Bills', icon: Receipt },
+            { id: 'transactions' as ScreenView, label: 'Ledger', icon: LayoutGrid },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = screen === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => navigateTo(tab.id)}
+                className={`flex flex-col items-center justify-center min-w-[44px] px-1 h-11 rounded-full transition-colors cursor-pointer ${
+                  active ? 'text-[#D9381E]' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[10px] font-semibold mt-0.5 leading-none whitespace-nowrap">
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Floating AI Sparkle FAB matching Screenshot 8 */}
+      {screen !== 'calculator' && (
+        <button
+          type="button"
+          onClick={() => setAiDrawerOpen(true)}
+          aria-label="Open AI Khata Assistant"
+          title="AI Khata & Voice Assistant"
+          className="fixed bottom-3 right-3 lg:bottom-6 lg:right-6 z-40 w-14 h-14 rounded-full khata-gradient text-white shadow-xl shadow-orange-600/35 flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer no-print"
+        >
+          <Sparkles className="w-6 h-6" />
+        </button>
+      )}
+
+      {/* Choice Bottom Sheet (Image / Voice / Manual) */}
+      <ChoiceBottomSheet
+        isOpen={choiceSheet.open}
+        direction={choiceSheet.direction}
+        partyName={choiceSheet.party?.name}
+        onClose={() => setChoiceSheet((s) => ({ ...s, open: false }))}
+        onSelectManual={() => {
+          if (!choiceSheet.party) return;
+          setCalcState({
+            party: choiceSheet.party,
+            direction: choiceSheet.direction,
+          });
+          setScreen('calculator');
+        }}
+        onExtracted={(extracted: AiExtractedTransaction) => {
+          if (!choiceSheet.party) return;
+          setChoiceSheet((s) => ({ ...s, open: false }));
+          setCalcState({
+            party: choiceSheet.party,
+            direction: choiceSheet.direction,
+            initialAmount: extracted.amount,
+            initialMemo: extracted.memo,
+            initialDate: extracted.date,
+          });
+          setScreen('calculator');
+        }}
+      />
+
+      {/* AI Assistant Drawer */}
+      <VoiceAssistantPanel
+        isOpen={aiDrawerOpen}
+        onClose={() => setAiDrawerOpen(false)}
+        turns={turns}
+        isProcessing={isProcessing}
+        mode={mode}
+        onModeChange={setMode}
+        ttsEnabled={ttsEnabled}
+        onToggleTts={() => setTtsEnabled((v) => !v)}
+        onSendCommand={handleSendCommand}
+        onResetChat={async () => {
+          await fetch('/api/chat/reset', { method: 'POST' });
+          setTurns([]);
+        }}
+      />
+
+      {/* POS & QR Collect Modals */}
+      <PaymentCollectModal
+        mode={paymentModalMode}
+        profile={profile}
+        onClose={() => setPaymentModalMode(null)}
+        onRecordPayment={async (payload) => {
+          await apiPost('/api/cashbook', payload);
+        }}
+      />
+
+      {/* Business Profile Editor */}
+      <BusinessProfileModal
+        isOpen={profileModalOpen}
+        profile={profile}
+        onClose={() => setProfileModalOpen(false)}
+        onSave={async (nextProfile) => {
+          await apiPut('/api/profile', nextProfile);
+        }}
+      />
+    </div>
+  );
+}

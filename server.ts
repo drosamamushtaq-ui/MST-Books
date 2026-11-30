@@ -1,0 +1,334 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'path';
+import { AccountingSystem } from './src/server/accountingCore.ts';
+import { AccountingAgent } from './src/server/aiAgent.ts';
+
+const PORT = Number(process.env.PORT) || 3000;
+
+async function startServer() {
+  const ledger = new AccountingSystem(path.join(process.cwd(), 'accounting.db'));
+  await ledger.init();
+  const agent = new AccountingAgent(ledger);
+
+  const app = express();
+  app.use(express.json({ limit: '10mb' }));
+
+  app.get('/api/dashboard', (_req, res) => {
+    try {
+      res.json({
+        profile: ledger.getBusinessProfile(),
+        accounts: ledger.getAccountBalances(),
+        entries: ledger.getJournalEntries(100),
+        reports: ledger.getFinancialReports(),
+        parties: ledger.getParties(),
+        party_transactions: ledger.getPartyTransactions(),
+        stock: ledger.getStockItems(),
+        bills: ledger.getBills(),
+        cashbook: ledger.getCashbookEntries(),
+        staff: ledger.getStaffMembers(),
+        staff_payments: ledger.getStaffPayments(),
+        expenses: ledger.getExpenses(),
+        all_transactions: ledger.getAllTransactions(),
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load dashboard data',
+      });
+    }
+  });
+
+  app.put('/api/profile', (req, res) => {
+    try {
+      const profile = ledger.updateBusinessProfile(req.body ?? {});
+      res.json({ ok: true, profile });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not update business profile.',
+      });
+    }
+  });
+
+  app.post('/api/parties', (req, res) => {
+    try {
+      const party = ledger.createParty(req.body ?? {});
+      res.json({ ok: true, party });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not create party.',
+      });
+    }
+  });
+
+  app.put('/api/parties/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const party = ledger.updateParty(id, req.body ?? {});
+      res.json({ ok: true, party });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not update party.',
+      });
+    }
+  });
+
+  app.post('/api/parties/batch-transactions', (req, res) => {
+    try {
+      const result = ledger.recordPartyBatchTransactions(req.body ?? {});
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not save party entries.',
+      });
+    }
+  });
+
+  app.post('/api/parties/:id/transactions', (req, res) => {
+    try {
+      const partyId = Number(req.params.id);
+      const tx = ledger.recordPartyTransaction({ ...(req.body ?? {}), party_id: partyId });
+      res.json({ ok: true, transaction: tx });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not record party transaction.',
+      });
+    }
+  });
+
+  app.post('/api/bills', (req, res) => {
+    try {
+      const bill = ledger.createBill(req.body ?? {});
+      res.json({ ok: true, bill });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not create bill.',
+      });
+    }
+  });
+
+  app.put('/api/bills/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const bill = ledger.updateBill(id, req.body ?? {});
+      res.json({ ok: true, bill });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not update bill.',
+      });
+    }
+  });
+
+  app.delete('/api/bills/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      ledger.deleteBill(id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not delete bill.',
+      });
+    }
+  });
+
+  app.post('/api/stock', (req, res) => {
+    try {
+      const item = ledger.createStockItem(req.body ?? {});
+      res.json({ ok: true, item });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not create stock item.',
+      });
+    }
+  });
+
+  app.post('/api/stock/:id/adjust', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const { delta, memo } = req.body ?? {};
+      const item = ledger.adjustStockQuantity(id, Number(delta ?? 0), String(memo ?? ''));
+      res.json({ ok: true, item });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not adjust stock quantity.',
+      });
+    }
+  });
+
+  app.post('/api/cashbook', (req, res) => {
+    try {
+      const entry = ledger.recordCashbookEntry(req.body ?? {});
+      res.json({ ok: true, entry });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not record cashbook entry.',
+      });
+    }
+  });
+
+  app.post('/api/staff', (req, res) => {
+    try {
+      const staff = ledger.createStaffMember(req.body ?? {});
+      res.json({ ok: true, staff });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not add staff member.',
+      });
+    }
+  });
+
+  app.post('/api/staff/:id/pay', (req, res) => {
+    try {
+      const staffId = Number(req.params.id);
+      const payment = ledger.payStaff({ ...(req.body ?? {}), staff_id: staffId });
+      res.json({ ok: true, payment });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not record staff payment.',
+      });
+    }
+  });
+
+  app.post('/api/expenses', (req, res) => {
+    try {
+      const expense = ledger.recordExpense(req.body ?? {});
+      res.json({ ok: true, expense });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not record expense.',
+      });
+    }
+  });
+
+  app.post('/api/ai/extract', async (req, res) => {
+    try {
+      const { mode, text, imageBase64, mimeType, contextPartyName } = req.body ?? {};
+      const extracted = await agent.extractTransactionFromInput({
+        mode: mode === 'image' ? 'image' : 'voice',
+        text,
+        imageBase64,
+        mimeType,
+        contextPartyName,
+      });
+      res.json({ ok: true, extracted });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'AI extraction failed.',
+      });
+    }
+  });
+
+  app.post('/api/command', async (req, res) => {
+    const command = String(req.body?.command ?? '').trim();
+    const mode = req.body?.mode === 'offline' ? 'offline' : 'ai';
+
+    if (!command) {
+      res.status(400).json({ ok: false, reply: 'Command cannot be empty.' });
+      return;
+    }
+
+    try {
+      const result =
+        mode === 'offline'
+          ? agent.runOfflineCommand(command)
+          : await agent.runAiCommand(command);
+      res.json({
+        ok: true,
+        reply: result.reply,
+        toolsUsed: result.toolsUsed,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to process command.';
+      res.status(500).json({
+        ok: false,
+        reply: message,
+      });
+    }
+  });
+
+  app.post('/api/chat/reset', (_req, res) => {
+    agent.resetHistory();
+    res.json({ ok: true });
+  });
+
+  app.post('/api/accounts', (req, res) => {
+    try {
+      const { code, name, acct_type } = req.body ?? {};
+      const created = ledger.createAccount(code, name, acct_type);
+      res.json({ ok: true, account: created });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not create account.',
+      });
+    }
+  });
+
+  app.post('/api/entries', (req, res) => {
+    try {
+      const { entry_date, description, lines, reference } = req.body ?? {};
+      const entry = ledger.postJournalEntry(entry_date, description, lines, reference);
+      res.json({ ok: true, entry });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not post journal entry.',
+      });
+    }
+  });
+
+  app.post('/api/entries/:id/reverse', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, error: 'Invalid journal entry ID.' });
+        return;
+      }
+      const reversed = ledger.reverseJournalEntry(id);
+      res.json({ ok: true, entry: reversed });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not reverse journal entry.',
+      });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`LedgerVoice Khata server listening on http://localhost:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
