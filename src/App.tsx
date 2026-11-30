@@ -93,6 +93,7 @@ export default function App() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [mode, setMode] = useState<'ai' | 'offline'>('ai');
   const [ttsEnabled, setTtsEnabled] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -103,6 +104,13 @@ export default function App() {
       if (!res.ok) throw new Error('Failed to load Khata dashboard.');
       const data = (await res.json()) as DashboardData;
       setDashData(data);
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error
+          ? `${err.message} Make sure the Node server is running via "npm run dev" at http://localhost:3000.`
+          : 'Could not reach backend server (/api/dashboard). Start the server with "npm run dev".',
+      );
     } finally {
       setLoadingDash(false);
     }
@@ -355,6 +363,18 @@ export default function App() {
           <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs font-medium text-amber-900 flex items-center justify-center gap-2 no-print">
             <WifiOff className="w-3.5 h-3.5 shrink-0" />
             <span>You are offline. Cached Khata views remain available; server sync resumes when online.</span>
+          </div>
+        )}
+        {loadError && (
+          <div className="bg-red-50 border-b border-red-200 px-4 py-2.5 text-xs font-medium text-red-800 flex items-center justify-between gap-3 no-print">
+            <span>{loadError}</span>
+            <button
+              type="button"
+              onClick={() => void refreshDashboard()}
+              className="px-3 py-1 rounded-full bg-[#D9381E] text-white font-semibold shrink-0 cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
         )}
         <div className="max-w-5xl mx-auto p-3 sm:p-5 lg:p-6">
