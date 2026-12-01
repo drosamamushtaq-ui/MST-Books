@@ -3,12 +3,14 @@ import {
   ArrowLeft,
   CreditCard,
   Download,
+  Edit3,
   Minus,
   Package,
   Plus,
   QrCode,
   Receipt,
   Search,
+  Trash2,
   Users,
   Wallet,
   X,
@@ -40,6 +42,18 @@ interface CashbookViewProps {
     memo: string;
     entry_date: string;
   }) => Promise<void>;
+  onUpdateEntry: (
+    id: number,
+    payload: {
+      direction: 'IN' | 'OUT';
+      amount: number;
+      category: string;
+      payment_mode: 'CASH' | 'BANK' | 'QR' | 'POS';
+      memo: string;
+      entry_date: string;
+    },
+  ) => Promise<void>;
+  onDeleteEntry: (id: number) => Promise<void>;
 }
 
 export const CashbookView: React.FC<CashbookViewProps> = ({
@@ -48,12 +62,16 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
   accounts,
   onBackHome,
   onAddEntry,
+  onUpdateEntry,
+  onDeleteEntry,
 }) => {
   const [modalDir, setModalDir] = useState<'IN' | 'OUT' | null>(null);
+  const [editingEntryId, setEditingEntryId] = useState<number | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('');
   const [payMode, setPayMode] = useState<'CASH' | 'BANK' | 'QR' | 'POS'>('CASH');
-  const [accountCode, setAccountCode] = useState('4000');
   const [memo, setMemo] = useState('');
   const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
@@ -71,12 +89,33 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
   const cashBal = accounts.find((a) => a.code === '1000')?.balance ?? 0;
 
   const openModal = (dir: 'IN' | 'OUT') => {
+    setEditingEntryId(null);
     setModalDir(dir);
     setAmount('');
     setCategory(dir === 'IN' ? 'Cash Sale' : 'Petty Cash');
-    setAccountCode(dir === 'IN' ? '4000' : '5400');
     setMemo('');
     setPayMode('CASH');
+    setEntryDate(new Date().toISOString().slice(0, 10));
+  };
+
+  const openEditModal = (entry: CashbookEntry) => {
+    setEditingEntryId(entry.id);
+    setModalDir(entry.direction);
+    setAmount(String(entry.amount));
+    setCategory(entry.category);
+    setPayMode(entry.payment_mode);
+    setMemo(entry.memo);
+    setEntryDate(entry.entry_date);
+  };
+
+  const handleConfirmDelete = async (id: number) => {
+    setDeletingId(id);
+    try {
+      await onDeleteEntry(id);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -84,16 +123,28 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
     if (!modalDir || !(Number(amount) > 0)) return;
     setSaving(true);
     try {
-      await onAddEntry({
-        direction: modalDir,
-        amount: Number(amount),
-        category: category.trim() || (modalDir === 'IN' ? 'Cash In' : 'Cash Out'),
-        payment_mode: payMode,
-        account_code: accountCode,
-        memo: memo.trim() || category.trim(),
-        entry_date: entryDate,
-      });
+      if (editingEntryId !== null) {
+        await onUpdateEntry(editingEntryId, {
+          direction: modalDir,
+          amount: Number(amount),
+          category: category.trim() || (modalDir === 'IN' ? 'Cash In' : 'Cash Out'),
+          payment_mode: payMode,
+          memo: memo.trim() || category.trim(),
+          entry_date: entryDate,
+        });
+      } else {
+        await onAddEntry({
+          direction: modalDir,
+          amount: Number(amount),
+          category: category.trim() || (modalDir === 'IN' ? 'Cash In' : 'Cash Out'),
+          payment_mode: payMode,
+          account_code: modalDir === 'IN' ? '4000' : '5400',
+          memo: memo.trim() || category.trim(),
+          entry_date: entryDate,
+        });
+      }
       setModalDir(null);
+      setEditingEntryId(null);
     } finally {
       setSaving(false);
     }
@@ -174,26 +225,69 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
         {entries.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">No cashbook entries yet.</div>
         ) : (
-          entries.map((c) => (
-            <div key={c.id} className="px-4 py-3.5 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-900 truncate">{c.memo}</p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {formatKhataDate(c.entry_date)} · {c.entry_time} · {c.payment_mode}
-                </p>
+          entries.map((c) => {
+            const isConfirming = confirmDeleteId === c.id;
+            return (
+              <div key={c.id} className="px-4 py-3.5 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900 truncate">{c.memo}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {formatKhataDate(c.entry_date)} · {c.entry_time} · {c.payment_mode}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="text-right">
+                    <p
+                      className={`text-sm font-bold font-mono tabular-nums ${
+                        c.direction === 'IN' ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                      }`}
+                    >
+                      {c.direction === 'IN' ? '+' : '-'} {formatRs(c.amount, profile.currency)}
+                    </p>
+                    <p className="text-[11px] text-slate-500">{c.category}</p>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(c)}
+                      title="Edit Cashbook Entry"
+                      className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    {isConfirming ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={deletingId === c.id}
+                          onClick={() => void handleConfirmDelete(c.id)}
+                          className="h-8 px-2 rounded-lg bg-red-600 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          {deletingId === c.id ? '...' : 'Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="h-8 px-1.5 text-[11px] text-slate-500 cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(c.id)}
+                        title="Delete Cashbook Entry"
+                        className="w-8 h-8 rounded-lg bg-red-50 hover:bg-red-100 text-[#C62828] flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="text-right shrink-0">
-                <p
-                  className={`text-sm font-bold font-mono tabular-nums ${
-                    c.direction === 'IN' ? 'text-[#0E8A3E]' : 'text-[#C62828]'
-                  }`}
-                >
-                  {c.direction === 'IN' ? '+' : '-'} {formatRs(c.amount, profile.currency)}
-                </p>
-                <p className="text-[11px] text-slate-500">{c.category}</p>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -202,7 +296,10 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
           role="dialog"
           aria-modal="true"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={() => setModalDir(null)}
+          onClick={() => {
+            setModalDir(null);
+            setEditingEntryId(null);
+          }}
         >
           <form
             onClick={(e) => e.stopPropagation()}
@@ -215,9 +312,22 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
               }`}
             >
               <h3 className="text-base font-bold font-display">
-                {modalDir === 'IN' ? 'Record Cash In' : 'Record Cash Out'}
+                {editingEntryId !== null
+                  ? modalDir === 'IN'
+                    ? 'Edit Cash In Entry'
+                    : 'Edit Cash Out Entry'
+                  : modalDir === 'IN'
+                    ? 'Record Cash In'
+                    : 'Record Cash Out'}
               </h3>
-              <button type="button" onClick={() => setModalDir(null)} className="cursor-pointer">
+              <button
+                type="button"
+                onClick={() => {
+                  setModalDir(null);
+                  setEditingEntryId(null);
+                }}
+                className="cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -245,34 +355,38 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Mode</label>
-                  <select
-                    value={payMode}
-                    onChange={(e) => setPayMode(e.target.value as 'CASH' | 'BANK' | 'QR' | 'POS')}
-                    className="w-full h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-xl"
-                  >
-                    <option value="CASH">Cash</option>
-                    <option value="BANK">Bank Transfer</option>
-                    <option value="QR">QR Payment</option>
-                    <option value="POS">POS Card</option>
-                  </select>
+              {editingEntryId !== null && (
+                <div className="grid grid-cols-2 gap-2">
+                  {(['IN', 'OUT'] as const).map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setModalDir(d)}
+                      className={`h-9 rounded-xl text-xs font-bold border cursor-pointer ${
+                        modalDir === d
+                          ? d === 'IN'
+                            ? 'bg-[#0E8A3E] border-[#0E8A3E] text-white'
+                            : 'bg-[#C62828] border-[#C62828] text-white'
+                          : 'bg-slate-50 border-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {d === 'IN' ? 'Cash In (+)' : 'Cash Out (−)'}
+                    </button>
+                  ))}
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Ledger Account</label>
-                  <select
-                    value={accountCode}
-                    onChange={(e) => setAccountCode(e.target.value)}
-                    className="w-full h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-xl"
-                  >
-                    {accounts.map((a) => (
-                      <option key={a.code} value={a.code}>
-                        {a.code} — {a.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              )}
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Mode</label>
+                <select
+                  value={payMode}
+                  onChange={(e) => setPayMode(e.target.value as 'CASH' | 'BANK' | 'QR' | 'POS')}
+                  className="w-full h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-xl"
+                >
+                  <option value="CASH">Cash</option>
+                  <option value="BANK">Bank Transfer</option>
+                  <option value="QR">QR Payment</option>
+                  <option value="POS">POS Card</option>
+                </select>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Category</label>
@@ -300,7 +414,7 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
                   modalDir === 'IN' ? 'bg-[#0E8A3E]' : 'bg-[#C62828]'
                 }`}
               >
-                {saving ? 'SAVING...' : 'SAVE ENTRY'}
+                {saving ? 'SAVING...' : editingEntryId !== null ? 'UPDATE ENTRY' : 'SAVE ENTRY'}
               </button>
             </div>
           </form>

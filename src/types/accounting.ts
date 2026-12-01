@@ -1,5 +1,12 @@
 export type AccountType = 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE';
-export type PartyType = 'CUSTOMER' | 'SUPPLIER' | 'BANK';
+export type PartyType =
+  | 'CUSTOMER'
+  | 'SUPPLIER'
+  | 'BOTH'
+  | 'OTHER'
+  | 'INVESTOR'
+  | 'EXPENSE'
+  | 'BANK';
 
 export interface BusinessProfile {
   business_name: string;
@@ -66,6 +73,11 @@ export interface FinancialReports {
     total_credit: number;
   };
   income_statement: {
+    total_sales: number;
+    total_purchases: number;
+    gross_profit: number;
+    party_expenses: StatementLine[];
+    total_party_expenses: number;
     revenues: StatementLine[];
     expenses: StatementLine[];
     total_revenue: number;
@@ -111,6 +123,7 @@ export interface PartyTransaction {
   source_type: string;
   source_ref: string;
   journal_entry_id: number | null;
+  bill_id?: number | null;
   item_count?: number;
 }
 
@@ -158,6 +171,8 @@ export interface BillView {
   bill_time: string;
   party_id: number | null;
   party_name: string;
+  mill_name: string;
+  vehicle_number: string;
   labour_amount: number;
   previous_balance: number;
   discount_pct: number;
@@ -220,6 +235,7 @@ export interface ExpenseEntry {
 
 export interface UnifiedTransaction {
   id: string;
+  source_id: number;
   date: string;
   time: string;
   party_name: string;
@@ -231,6 +247,9 @@ export interface UnifiedTransaction {
   running_balance: number;
   source_type: string;
   journal_entry_id: number | null;
+  bill_id?: number | null;
+  payment_mode?: 'CASH' | 'BANK' | 'QR' | 'POS';
+  category?: string;
 }
 
 export interface DashboardData {

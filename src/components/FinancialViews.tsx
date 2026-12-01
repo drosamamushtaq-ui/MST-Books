@@ -4,15 +4,11 @@ import {
   ArrowLeft,
   CheckCircle2,
   Download,
-  Plus,
   RotateCcw,
   Search,
+  Trash2,
 } from 'lucide-react';
-import type {
-  AccountBalance,
-  AccountType,
-  DashboardData,
-} from '../types/accounting.ts';
+import type { DashboardData } from '../types/accounting.ts';
 import { formatMoney, formatRs } from '../utils/format.ts';
 import {
   downloadBalanceSheetPdf,
@@ -21,7 +17,7 @@ import {
   downloadTrialBalancePdf,
 } from '../utils/pdfReports.ts';
 
-export type ReportTab = 'pl' | 'bs' | 'tb' | 'ledger' | 'accounts';
+export type ReportTab = 'pl' | 'bs' | 'tb' | 'ledger';
 
 interface FinancialViewsProps {
   activeTab: ReportTab;
@@ -30,7 +26,7 @@ interface FinancialViewsProps {
   loading: boolean;
   onBack: () => void;
   onReverseEntry: (entryId: number) => Promise<void>;
-  onCreateAccount: (code: string, name: string, acctType: AccountType) => Promise<void>;
+  onDeleteEntry: (entryId: number) => Promise<void>;
 }
 
 const REPORT_TABS: Array<{ id: ReportTab; label: string }> = [
@@ -38,16 +34,6 @@ const REPORT_TABS: Array<{ id: ReportTab; label: string }> = [
   { id: 'bs', label: 'Balance Sheet' },
   { id: 'tb', label: 'Trial Balance' },
   { id: 'ledger', label: 'General Ledger' },
-  { id: 'accounts', label: 'Chart of Accounts' },
-];
-
-const ACCOUNT_TYPES: Array<'ALL' | AccountType> = [
-  'ALL',
-  'ASSET',
-  'LIABILITY',
-  'EQUITY',
-  'REVENUE',
-  'EXPENSE',
 ];
 
 export const FinancialViews: React.FC<FinancialViewsProps> = ({
@@ -57,20 +43,13 @@ export const FinancialViews: React.FC<FinancialViewsProps> = ({
   loading,
   onBack,
   onReverseEntry,
-  onCreateAccount,
+  onDeleteEntry,
 }) => {
   const [ledgerSearch, setLedgerSearch] = useState('');
-  const [accountSearch, setAccountSearch] = useState('');
-  const [accountTypeFilter, setAccountTypeFilter] = useState<'ALL' | AccountType>('ALL');
   const [confirmReverseId, setConfirmReverseId] = useState<number | null>(null);
   const [reversingId, setReversingId] = useState<number | null>(null);
-
-  const [showNewAccountForm, setShowNewAccountForm] = useState(false);
-  const [newCode, setNewCode] = useState('');
-  const [newName, setNewName] = useState('');
-  const [newType, setNewType] = useState<AccountType>('EXPENSE');
-  const [accountError, setAccountError] = useState<string | null>(null);
-  const [creatingAccount, setCreatingAccount] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const filteredEntries = useMemo(() => {
     if (!data) return [];
@@ -86,16 +65,6 @@ export const FinancialViews: React.FC<FinancialViewsProps> = ({
         ),
     );
   }, [data, ledgerSearch]);
-
-  const filteredAccounts = useMemo(() => {
-    if (!data) return [];
-    const q = accountSearch.trim().toLowerCase();
-    return data.accounts.filter((a) => {
-      if (accountTypeFilter !== 'ALL' && a.type !== accountTypeFilter) return false;
-      if (!q) return true;
-      return a.code.toLowerCase().includes(q) || a.name.toLowerCase().includes(q);
-    });
-  }, [data, accountSearch, accountTypeFilter]);
 
   if (loading && !data) {
     return (
@@ -128,23 +97,13 @@ export const FinancialViews: React.FC<FinancialViewsProps> = ({
     }
   };
 
-  const handleAccountSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAccountError(null);
-    if (!newCode.trim() || !newName.trim()) {
-      setAccountError('Account code and name are required.');
-      return;
-    }
-    setCreatingAccount(true);
+  const handleConfirmDelete = async (id: number) => {
+    setDeletingId(id);
     try {
-      await onCreateAccount(newCode.trim(), newName.trim(), newType);
-      setNewCode('');
-      setNewName('');
-      setShowNewAccountForm(false);
-    } catch (err) {
-      setAccountError(err instanceof Error ? err.message : 'Failed to create account.');
+      await onDeleteEntry(id);
+      setConfirmDeleteId(null);
     } finally {
-      setCreatingAccount(false);
+      setDeletingId(null);
     }
   };
 
@@ -228,12 +187,17 @@ export const FinancialViews: React.FC<FinancialViewsProps> = ({
       {activeTab === 'pl' && (() => {
         const pl = data.reports.income_statement;
         const isProfit = pl.net_income >= 0;
+        const grossProfit = pl.gross_profit ?? (pl.total_sales - pl.total_purchases);
+        const partyExpenses = pl.party_expenses ?? [];
+        const totalPartyExpenses = pl.total_party_expenses ?? 0;
         return (
           <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-base font-bold text-slate-900">Income Statement (Profit & Loss)</h3>
-                <p className="text-xs text-slate-500">Real-time operating profit from double-entry ledger</p>
+                <p className="text-xs text-slate-500">
+                  Net Profit = Total Sales − Total Purchases − Expense Category from Party
+                </p>
               </div>
               <button
                 type="button"
@@ -254,60 +218,84 @@ export const FinancialViews: React.FC<FinancialViewsProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 <tr className="bg-slate-50/50">
-                  <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">Revenue</td>
+                  <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">
+                    Sales & Purchases Summary
+                  </td>
                 </tr>
-                {pl.revenues.length === 0 ? (
-                  <tr>
-                    <td className="py-2.5 px-4 text-xs text-slate-400">No revenue posted</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-xs text-slate-400">0.00</td>
-                  </tr>
-                ) : (
-                  pl.revenues.map((r) => (
-                    <tr key={r.name} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-4 text-[13px] text-slate-800">{r.name}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                        {formatRs(r.amount, currency)}
-                      </td>
-                    </tr>
-                  ))
-                )}
+                <tr className="hover:bg-slate-50/70">
+                  <td className="py-2.5 px-4 text-[13px] font-medium text-slate-800">
+                    Total Sales (Sale Bills)
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] font-semibold text-[#0E8A3E]">
+                    {formatRs(pl.total_sales ?? pl.total_revenue, currency)}
+                  </td>
+                </tr>
+                <tr className="hover:bg-slate-50/70">
+                  <td className="py-2.5 px-4 text-[13px] font-medium text-slate-800">
+                    Less: Total Purchases (Purchase Bills)
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] font-semibold text-[#C62828]">
+                    - {formatRs(pl.total_purchases ?? 0, currency)}
+                  </td>
+                </tr>
                 <tr className="bg-slate-50/80 font-semibold border-t border-slate-200">
-                  <td className="py-2.5 px-4 text-[13px] text-slate-900">Total Revenue</td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-[#0E8A3E]">
-                    {formatRs(pl.total_revenue, currency)}
+                  <td className="py-2.5 px-4 text-[13px] text-slate-900">
+                    Gross Profit (Sales − Purchases)
+                  </td>
+                  <td
+                    className={`py-2.5 px-4 text-right font-mono tabular-nums text-[13px] ${
+                      grossProfit >= 0 ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                    }`}
+                  >
+                    {grossProfit < 0 ? '-' : ''}
+                    {formatRs(grossProfit, currency)}
                   </td>
                 </tr>
 
                 <tr className="bg-slate-50/50">
-                  <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">Operating Expenses</td>
+                  <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">
+                    Expense Category from Party
+                  </td>
                 </tr>
-                {pl.expenses.length === 0 ? (
+                {partyExpenses.length === 0 ? (
                   <tr>
-                    <td className="py-2.5 px-4 text-xs text-slate-400">No expenses posted</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-xs text-slate-400">0.00</td>
+                    <td className="py-2.5 px-4 text-xs text-slate-400">
+                      No expense party entries recorded
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono text-xs text-slate-400">0</td>
                   </tr>
                 ) : (
-                  pl.expenses.map((e) => (
+                  partyExpenses.map((e) => (
                     <tr key={e.name} className="hover:bg-slate-50/70">
                       <td className="py-2.5 px-4 text-[13px] text-slate-800">{e.name}</td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
+                        {e.amount < 0 ? '-' : ''}
                         {formatRs(e.amount, currency)}
                       </td>
                     </tr>
                   ))
                 )}
                 <tr className="bg-slate-50/80 font-semibold border-t border-slate-200">
-                  <td className="py-2.5 px-4 text-[13px] text-slate-900">Total Expenses</td>
+                  <td className="py-2.5 px-4 text-[13px] text-slate-900">
+                    Less: Total Party Expenses
+                  </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-[#C62828]">
-                    {formatRs(pl.total_expense, currency)}
+                    - {formatRs(totalPartyExpenses, currency)}
                   </td>
                 </tr>
 
                 <tr className="bg-slate-100/80 border-t-2 border-slate-300">
                   <td className="py-3 px-4 font-bold text-slate-900">
-                    Net Income <span className="text-xs font-normal text-slate-500">· {isProfit ? 'Net Profit' : 'Net Loss'}</span>
+                    Net Profit / Loss{' '}
+                    <span className="text-xs font-normal text-slate-500">
+                      · {isProfit ? 'Net Profit' : 'Net Loss'} (Sales − Purchases − Party Expenses)
+                    </span>
                   </td>
-                  <td className={`py-3 px-4 text-right font-mono tabular-nums font-bold ${isProfit ? 'text-[#0E8A3E]' : 'text-[#C62828]'}`}>
+                  <td
+                    className={`py-3 px-4 text-right font-mono tabular-nums font-bold ${
+                      isProfit ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                    }`}
+                  >
                     {pl.net_income < 0 ? '-' : ''}
                     {formatRs(pl.net_income, currency)}
                   </td>
@@ -586,155 +574,81 @@ export const FinancialViews: React.FC<FinancialViewsProps> = ({
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
                           {line.credit > 0 ? formatMoney(line.credit) : ''}
                         </td>
-                        <td className="py-2.5 px-4 text-right align-top">
-                          {canReverse &&
-                            (confirmReverseId === entry.id ? (
-                              <div className="inline-flex items-center gap-1">
+                        <td className="py-2.5 px-4 text-right align-top whitespace-nowrap">
+                          {isFirst && (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {canReverse &&
+                                (confirmReverseId === entry.id ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      disabled={reversingId === entry.id}
+                                      onClick={() => void handleConfirmReverse(entry.id)}
+                                      className="px-2 py-1 text-xs font-medium bg-amber-600 text-white rounded cursor-pointer"
+                                    >
+                                      Reverse?
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmReverseId(null)}
+                                      className="px-1.5 py-1 text-xs text-slate-600 cursor-pointer"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConfirmDeleteId(null);
+                                      setConfirmReverseId(entry.id);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-600 hover:text-amber-700 rounded cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    Reverse
+                                  </button>
+                                ))}
+
+                              {confirmDeleteId === entry.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === entry.id}
+                                    onClick={() => void handleConfirmDelete(entry.id)}
+                                    className="px-2 py-1 text-xs font-medium bg-red-600 text-white rounded cursor-pointer"
+                                  >
+                                    Delete?
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="px-1.5 py-1 text-xs text-slate-600 cursor-pointer"
+                                  >
+                                    No
+                                  </button>
+                                </div>
+                              ) : (
                                 <button
                                   type="button"
-                                  disabled={reversingId === entry.id}
-                                  onClick={() => void handleConfirmReverse(entry.id)}
-                                  className="px-2 py-1 text-xs font-medium bg-red-600 text-white rounded cursor-pointer"
+                                  aria-label={`Delete journal entry #${entry.id}`}
+                                  onClick={() => {
+                                    setConfirmReverseId(null);
+                                    setConfirmDeleteId(entry.id);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-500 hover:text-red-700 rounded cursor-pointer"
                                 >
-                                  Confirm
+                                  <Trash2 className="w-3 h-3" />
+                                  Remove
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmReverseId(null)}
-                                  className="px-2 py-1 text-xs text-slate-600 cursor-pointer"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmReverseId(entry.id)}
-                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-600 hover:text-red-700 rounded cursor-pointer"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                Reverse
-                              </button>
-                            ))}
+                              )}
+                            </div>
+                          )}
                         </td>
                       </tr>
                     );
                   }),
                 )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {/* Chart of Accounts */}
-      {activeTab === 'accounts' && (
-        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Chart of Accounts</h3>
-                <p className="text-xs text-slate-500">{data.accounts.length} active accounts</p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={accountSearch}
-                  onChange={(e) => setAccountSearch(e.target.value)}
-                  placeholder="Filter code or name..."
-                  className="h-9 px-3 text-xs bg-slate-50 border border-slate-200 rounded-xl w-44"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNewAccountForm((v) => !v)}
-                  className="h-9 px-3 inline-flex items-center gap-1.5 text-xs font-semibold text-white khata-gradient rounded-xl cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  New Account
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl w-fit">
-              {ACCOUNT_TYPES.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setAccountTypeFilter(t)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-lg cursor-pointer ${
-                    accountTypeFilter === t ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-                  }`}
-                >
-                  {t === 'ALL' ? 'All' : t.charAt(0) + t.slice(1).toLowerCase()}
-                </button>
-              ))}
-            </div>
-
-            {showNewAccountForm && (
-              <form
-                onSubmit={handleAccountSubmit}
-                className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-end gap-2.5"
-              >
-                <input
-                  type="text"
-                  value={newCode}
-                  onChange={(e) => setNewCode(e.target.value)}
-                  placeholder="Code (5600)"
-                  className="h-9 px-3 text-xs font-mono bg-white border border-slate-300 rounded-lg w-24"
-                />
-                <input
-                  type="text"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Account Name"
-                  className="h-9 px-3 text-xs bg-white border border-slate-300 rounded-lg flex-1 min-w-[160px]"
-                />
-                <select
-                  value={newType}
-                  onChange={(e) => setNewType(e.target.value as AccountType)}
-                  className="h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg"
-                >
-                  <option value="ASSET">Asset</option>
-                  <option value="LIABILITY">Liability</option>
-                  <option value="EQUITY">Equity</option>
-                  <option value="REVENUE">Revenue</option>
-                  <option value="EXPENSE">Expense</option>
-                </select>
-                <button
-                  type="submit"
-                  disabled={creatingAccount}
-                  className="h-9 px-4 text-xs font-semibold khata-gradient text-white rounded-lg cursor-pointer"
-                >
-                  Create
-                </button>
-                {accountError && <p className="w-full text-xs text-red-700">{accountError}</p>}
-              </form>
-            )}
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
-                  <th className="py-2.5 px-4">Code</th>
-                  <th className="py-2.5 px-4">Account Name</th>
-                  <th className="py-2.5 px-4">Type</th>
-                  <th className="py-2.5 px-4 text-right">Balance</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredAccounts.map((acc: AccountBalance) => (
-                  <tr key={acc.code} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-600">{acc.code}</td>
-                    <td className="py-2.5 px-4 text-[13px] font-medium text-slate-900">{acc.name}</td>
-                    <td className="py-2.5 px-4 text-xs text-slate-600">
-                      {acc.type.charAt(0) + acc.type.slice(1).toLowerCase()}
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                      {formatRs(acc.balance, currency)}
-                    </td>
-                  </tr>
-                ))}
               </tbody>
             </table>
           </div>

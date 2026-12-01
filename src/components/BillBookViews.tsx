@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -38,12 +38,15 @@ import {
   formatRs,
 } from '../utils/format.ts';
 import { downloadBillBookPdf, downloadBillPdf } from '../utils/pdfReports.ts';
+import { PartyPickerField } from './PartyPickerModal.tsx';
 
 export interface BillMutationPayload {
   bill_number?: string;
   bill_type: 'BILL' | 'PURCHASE_BILL';
   bill_date: string;
   party_id?: number | null;
+  mill_name?: string;
+  vehicle_number?: string;
   labour_amount?: number;
   previous_balance?: number;
   total_override?: number;
@@ -62,6 +65,8 @@ interface BillBookViewsProps {
   bills: BillView[];
   parties: PartySummary[];
   stockItems: StockItem[];
+  initialEditBillId?: number | null;
+  onClearInitialEdit?: () => void;
   onBackHome: () => void;
   onOpenStockBook: () => void;
   onCreateBill: (payload: BillMutationPayload) => Promise<void>;
@@ -73,6 +78,16 @@ interface BillBookViewsProps {
     party_type: PartyType;
   }) => Promise<PartySummary>;
 }
+
+const PARTY_CATEGORY_OPTIONS: Array<{ value: PartyType; label: string; groupLabel: string }> = [
+  { value: 'CUSTOMER', label: 'Customer', groupLabel: 'Customers' },
+  { value: 'SUPPLIER', label: 'Supplier', groupLabel: 'Suppliers' },
+  { value: 'BOTH', label: 'Cust & Sup', groupLabel: 'Both (Customers & Suppliers)' },
+  { value: 'OTHER', label: 'Other Person', groupLabel: 'Other Persons' },
+  { value: 'INVESTOR', label: 'Investor', groupLabel: 'Investors' },
+  { value: 'EXPENSE', label: 'Expense', groupLabel: 'Expense' },
+  { value: 'BANK', label: 'Bank', groupLabel: 'Banks' },
+];
 
 interface DraftBillItem {
   stock_item_id: number | null;
@@ -157,6 +172,8 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   bills,
   parties,
   stockItems,
+  initialEditBillId,
+  onClearInitialEdit,
   onBackHome,
   onOpenStockBook,
   onCreateBill,
@@ -181,6 +198,8 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   const [billDate, setBillDate] = useState(today);
   const [billType, setBillType] = useState<'BILL' | 'PURCHASE_BILL'>('BILL');
   const [partyId, setPartyId] = useState<string>('');
+  const [millName, setMillName] = useState('');
+  const [vehicleNumber, setVehicleNumber] = useState('');
   const [items, setItems] = useState<DraftBillItem[]>([]);
   const [showItemAdder, setShowItemAdder] = useState(false);
   const [labourAmount, setLabourAmount] = useState('0');
@@ -234,6 +253,8 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
       return (
         b.bill_number.toLowerCase().includes(q) ||
         b.party_name.toLowerCase().includes(q) ||
+        b.mill_name.toLowerCase().includes(q) ||
+        b.vehicle_number.toLowerCase().includes(q) ||
         b.notes.toLowerCase().includes(q)
       );
     });
@@ -309,6 +330,8 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     setBillType(billTab);
     setBillDate(today);
     setPartyId('');
+    setMillName('');
+    setVehicleNumber('');
     setItems([]);
     setShowItemAdder(false);
     setLabourAmount('0');
@@ -333,10 +356,13 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
       bill.bill_type === 'PURCHASE_BILL' ? 'PURCHASE_BILL' : 'BILL';
     setEditingBillId(bill.id);
     setViewingBillId(bill.id);
+    setBillTab(normalizedType);
     setBillNumber(bill.bill_number);
     setBillType(normalizedType);
     setBillDate(bill.bill_date);
     setPartyId(bill.party_id ? String(bill.party_id) : '');
+    setMillName(bill.mill_name || '');
+    setVehicleNumber(bill.vehicle_number || '');
     setItems(
       bill.items.map((it) => ({
         stock_item_id: it.stock_item_id ?? null,
@@ -362,6 +388,15 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     setError(null);
     setMode('form');
   };
+
+  useEffect(() => {
+    if (!initialEditBillId) return;
+    const match = bills.find((b) => b.id === initialEditBillId);
+    if (match) {
+      openEditBill(match);
+      onClearInitialEdit?.();
+    }
+  }, [initialEditBillId, bills]);
 
   const handlePartyChange = (nextPartyId: string, nextBillType = billType) => {
     setPartyId(nextPartyId);
@@ -393,14 +428,6 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
       setDeleting(false);
     }
   };
-
-  const groupedParties = useMemo(() => {
-    return {
-      CUSTOMER: allParties.filter((p) => p.party_type === 'CUSTOMER'),
-      SUPPLIER: allParties.filter((p) => p.party_type === 'SUPPLIER'),
-      BANK: allParties.filter((p) => p.party_type === 'BANK'),
-    };
-  }, [allParties]);
 
   const handleCreateNewParty = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -560,6 +587,8 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
         bill_type: billType,
         bill_date: billDate,
         party_id: partyId ? Number(partyId) : null,
+        mill_name: millName.trim(),
+        vehicle_number: vehicleNumber.trim(),
         labour_amount: formLabour,
         previous_balance: formSignedPrevBalance,
         total_override: items.length === 0 ? formItemsSubtotal : undefined,
@@ -745,6 +774,16 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                 <p className="text-base font-bold text-slate-900 break-words">
                   {viewingBill.party_name}
                 </p>
+                {viewingBill.mill_name && (
+                  <p className="text-xs font-semibold text-slate-700">
+                    Mill Name: <span className="font-bold text-slate-900">{viewingBill.mill_name}</span>
+                  </p>
+                )}
+                {viewingBill.vehicle_number && (
+                  <p className="text-xs font-semibold text-slate-700">
+                    Vehicle No.: <span className="font-bold font-mono text-slate-900">{viewingBill.vehicle_number}</span>
+                  </p>
+                )}
               </div>
               <div className="text-right space-y-0.5 shrink-0">
                 <p className="text-xs font-medium text-slate-500">
@@ -895,9 +934,19 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
             </div>
 
             <div className="flex justify-between items-start gap-4 text-sm">
-              <div>
-                <p className="text-xs text-slate-500">{partyLabelUrdu}</p>
-                <p className="text-base font-bold text-slate-900">{viewingBill.party_name}</p>
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-slate-600">{partyLabelUrdu}</p>
+                <p className="text-base font-bold text-slate-950">{viewingBill.party_name}</p>
+                {viewingBill.mill_name && (
+                  <p className="text-sm font-bold text-slate-900">
+                    مل کا نام: {viewingBill.mill_name}
+                  </p>
+                )}
+                {viewingBill.vehicle_number && (
+                  <p className="text-sm font-bold text-slate-900">
+                    گاڑی نمبر: <span dir="ltr">{viewingBill.vehicle_number}</span>
+                  </p>
+                )}
               </div>
               <div className="text-left">
                 <p className="text-xs text-slate-500">
@@ -1120,49 +1169,11 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
           </div>
 
           {/* Add / Select Party (All Accounts shown for both Purchase and Sale) */}
-          <div className="rounded-xl border border-slate-300 px-3.5 py-2 space-y-1.5">
-            <div className="flex items-center gap-2">
-              <select
-                value={partyId}
-                onChange={(e) => handlePartyChange(e.target.value)}
-                className="flex-1 min-w-0 h-9 text-sm font-medium text-[#D9381E] bg-transparent focus:outline-none"
-              >
-                <option value="">
-                  {isPurchase
-                    ? 'Cash Purchase (or Select Party / Account)...'
-                    : 'Add Party / Select Account (Optional for Cash)...'}
-                </option>
-                {groupedParties.CUSTOMER.length > 0 && (
-                  <optgroup label="Customers">
-                    {groupedParties.CUSTOMER.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({formatRs(Math.abs(p.balance), profile.currency)}{' '}
-                        {p.balance >= 0 ? 'Give' : 'Get'})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {groupedParties.SUPPLIER.length > 0 && (
-                  <optgroup label="Suppliers">
-                    {groupedParties.SUPPLIER.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({formatRs(Math.abs(p.balance), profile.currency)}{' '}
-                        {p.balance >= 0 ? 'Give' : 'Get'})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {groupedParties.BANK.length > 0 && (
-                  <optgroup label="Banks">
-                    {groupedParties.BANK.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({formatRs(Math.abs(p.balance), profile.currency)}{' '}
-                        {p.balance >= 0 ? 'Give' : 'Get'})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[11px] font-medium text-slate-500">
+                Party / Account (Optional for Cash)
+              </span>
               {onCreateParty && (
                 <button
                   type="button"
@@ -1171,13 +1182,36 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                     setPartyError(null);
                     setAddPartyOpen(true);
                   }}
-                  className="h-8 px-2.5 rounded-lg bg-[#FFF6F2] border border-[#FCD6C6] text-[#D9381E] hover:bg-[#FFEEE6] text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  className="h-7 px-2.5 rounded-lg bg-[#FFF6F2] border border-[#FCD6C6] text-[#D9381E] hover:bg-[#FFEEE6] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
                 >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>New</span>
+                  <UserPlus className="w-3 h-3" />
+                  <span>New Party</span>
                 </button>
               )}
             </div>
+            <PartyPickerField
+              parties={allParties}
+              value={partyId}
+              onChange={handlePartyChange}
+              currency={profile.currency}
+              placeholder={
+                isPurchase
+                  ? 'Cash Purchase (or Tap to Select Party)...'
+                  : 'Cash Sale (or Tap to Select Party)...'
+              }
+              allowClear
+              clearLabel={isPurchase ? 'Cash Purchase (No Party)' : 'Cash Sale (No Party)'}
+              onRequestNewParty={
+                onCreateParty
+                  ? () => {
+                      setNewPartyType(isPurchase ? 'SUPPLIER' : 'CUSTOMER');
+                      setPartyError(null);
+                      setAddPartyOpen(true);
+                    }
+                  : undefined
+              }
+              ariaLabel="Select Bill Party Account"
+            />
             {selectedPartyObj && (
               <p className="text-[11px] text-slate-600 px-0.5">
                 Current Khata Balance:{' '}
@@ -1191,6 +1225,35 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                 ({selectedPartyObj.balance >= 0 ? 'You will give' : 'You will get'})
               </p>
             )}
+          </div>
+
+          {/* Mill Name & Vehicle Number */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div className="relative">
+              <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
+                Mill Name (مل کا نام)
+              </label>
+              <input
+                type="text"
+                value={millName}
+                onChange={(e) => setMillName(e.target.value)}
+                placeholder="e.g. Al-Madina Flour Mills"
+                className="w-full h-11 px-3.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+              />
+            </div>
+
+            <div className="relative">
+              <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
+                Vehicle Number (گاڑی نمبر)
+              </label>
+              <input
+                type="text"
+                value={vehicleNumber}
+                onChange={(e) => setVehicleNumber(e.target.value)}
+                placeholder="e.g. LEA-4512"
+                className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+              />
+            </div>
           </div>
 
           {/* Weight & Rate Items Editor */}
@@ -1624,19 +1687,19 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                 </button>
               </div>
               <form onSubmit={handleCreateNewParty} className="p-5 space-y-3.5">
-                <div className="grid grid-cols-3 gap-2">
-                  {(['CUSTOMER', 'SUPPLIER', 'BANK'] as PartyType[]).map((pt) => (
+                <div className="flex flex-wrap gap-1.5">
+                  {PARTY_CATEGORY_OPTIONS.map((pt) => (
                     <button
-                      key={pt}
+                      key={pt.value}
                       type="button"
-                      onClick={() => setNewPartyType(pt)}
-                      className={`py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
-                        newPartyType === pt
+                      onClick={() => setNewPartyType(pt.value)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer ${
+                        newPartyType === pt.value
                           ? 'border-[#EE5A24] bg-[#FFF6F2] text-[#D9381E]'
                           : 'border-slate-200 text-slate-600'
                       }`}
                     >
-                      {pt.charAt(0) + pt.slice(1).toLowerCase()}
+                      {pt.label}
                     </button>
                   ))}
                 </div>
@@ -1861,6 +1924,13 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                     <User className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{b.party_name}</span>
                   </div>
+                  {(b.mill_name || b.vehicle_number) && (
+                    <p className="text-[11px] text-slate-600 truncate">
+                      {b.mill_name ? `Mill: ${b.mill_name}` : ''}
+                      {b.mill_name && b.vehicle_number ? ' · ' : ''}
+                      {b.vehicle_number ? `Vehicle: ${b.vehicle_number}` : ''}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex flex-col items-end gap-2 shrink-0">

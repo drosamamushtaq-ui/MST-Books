@@ -101,6 +101,32 @@ async function startServer() {
     }
   });
 
+  app.put('/api/party-transactions/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const transaction = ledger.updatePartyTransaction(id, req.body ?? {});
+      res.json({ ok: true, transaction });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not update party transaction.',
+      });
+    }
+  });
+
+  app.delete('/api/party-transactions/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      ledger.deletePartyTransaction(id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not delete party transaction.',
+      });
+    }
+  });
+
   app.post('/api/bills', (req, res) => {
     try {
       const bill = ledger.createBill(req.body ?? {});
@@ -173,6 +199,32 @@ async function startServer() {
       res.status(400).json({
         ok: false,
         error: err instanceof Error ? err.message : 'Could not record cashbook entry.',
+      });
+    }
+  });
+
+  app.put('/api/cashbook/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      const entry = ledger.updateCashbookEntry(id, req.body ?? {});
+      res.json({ ok: true, entry });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not update cashbook entry.',
+      });
+    }
+  });
+
+  app.delete('/api/cashbook/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      ledger.deleteCashbookEntry(id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not delete cashbook entry.',
       });
     }
   });
@@ -305,6 +357,23 @@ async function startServer() {
       res.status(400).json({
         ok: false,
         error: err instanceof Error ? err.message : 'Could not reverse journal entry.',
+      });
+    }
+  });
+
+  app.delete('/api/entries/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, error: 'Invalid journal entry ID.' });
+        return;
+      }
+      ledger.deleteJournalEntry(id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not delete journal entry.',
       });
     }
   });

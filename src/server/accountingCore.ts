@@ -25,6 +25,15 @@ import type {
 
 const VALID_TYPES = new Set<AccountType>(['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE']);
 const DEBIT_NORMAL = new Set<AccountType>(['ASSET', 'EXPENSE']);
+const VALID_PARTY_TYPES = new Set<PartyType>([
+  'CUSTOMER',
+  'SUPPLIER',
+  'BOTH',
+  'OTHER',
+  'INVESTOR',
+  'EXPENSE',
+  'BANK',
+]);
 
 export class AccountingSystem {
   private db!: Database;
@@ -131,7 +140,7 @@ export class AccountingSystem {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         phone TEXT DEFAULT '',
-        party_type TEXT NOT NULL CHECK(party_type IN ('CUSTOMER','SUPPLIER','BANK')),
+        party_type TEXT NOT NULL CHECK(party_type IN ('CUSTOMER','SUPPLIER','BOTH','OTHER','INVESTOR','EXPENSE','BANK')),
         due_date TEXT DEFAULT '',
         notes TEXT DEFAULT '',
         created_at TEXT NOT NULL
@@ -167,6 +176,8 @@ export class AccountingSystem {
         bill_date TEXT NOT NULL,
         bill_time TEXT NOT NULL,
         party_id INTEGER REFERENCES parties(id),
+        mill_name TEXT NOT NULL DEFAULT '',
+        vehicle_number TEXT NOT NULL DEFAULT '',
         labour_amount_cents INTEGER NOT NULL DEFAULT 0,
         previous_balance_cents INTEGER NOT NULL DEFAULT 0,
         discount_pct REAL NOT NULL DEFAULT 0,
@@ -285,6 +296,85 @@ export class AccountingSystem {
       }
     }
 
+    const partiesTable = this.queryOne<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'parties'",
+    );
+    if (partiesTable?.sql && !partiesTable.sql.includes("'EXPENSE'")) {
+      this.db.run('PRAGMA legacy_alter_table = ON;');
+      this.db.run('PRAGMA foreign_keys = OFF;');
+      this.db.run('BEGIN TRANSACTION;');
+      try {
+        this.db.run('ALTER TABLE parties RENAME TO parties_old_mig;');
+        this.db.run(`
+          CREATE TABLE parties (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            phone TEXT DEFAULT '',
+            party_type TEXT NOT NULL CHECK(party_type IN ('CUSTOMER','SUPPLIER','BOTH','OTHER','INVESTOR','EXPENSE','BANK')),
+            due_date TEXT DEFAULT '',
+            notes TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+          );
+        `);
+        this.db.run(
+          `INSERT INTO parties (id, name, phone, party_type, due_date, notes, created_at)
+           SELECT id, name, phone, party_type, due_date, notes, created_at FROM parties_old_mig;`,
+        );
+        this.db.run('DROP TABLE parties_old_mig;');
+        this.db.run('COMMIT;');
+        schemaMigrated = true;
+      } catch (err) {
+        this.db.run('ROLLBACK;');
+        throw err;
+      } finally {
+        this.db.run('PRAGMA foreign_keys = ON;');
+        this.db.run('PRAGMA legacy_alter_table = OFF;');
+      }
+    }
+
+    const partyTxTable = this.queryOne<{ sql: string }>(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'party_transactions'",
+    );
+    if (partyTxTable?.sql && partyTxTable.sql.includes('parties_old_mig')) {
+      this.db.run('PRAGMA legacy_alter_table = ON;');
+      this.db.run('PRAGMA foreign_keys = OFF;');
+      this.db.run('BEGIN TRANSACTION;');
+      try {
+        this.db.run('ALTER TABLE party_transactions RENAME TO party_transactions_fix_mig;');
+        this.db.run(`
+          CREATE TABLE party_transactions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            party_id INTEGER NOT NULL REFERENCES parties(id) ON DELETE CASCADE,
+            tx_date TEXT NOT NULL,
+            tx_time TEXT NOT NULL,
+            direction TEXT NOT NULL CHECK(direction IN ('GAVE','GOT')),
+            amount_cents INTEGER NOT NULL CHECK(amount_cents > 0),
+            memo TEXT DEFAULT '',
+            source_type TEXT NOT NULL DEFAULT 'MANUAL',
+            source_ref TEXT DEFAULT '',
+            journal_entry_id INTEGER REFERENCES journal_entries(id),
+            item_count INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL
+          );
+        `);
+        this.db.run(
+          `INSERT INTO party_transactions
+           (id, party_id, tx_date, tx_time, direction, amount_cents, memo, source_type, source_ref, journal_entry_id, item_count, created_at)
+           SELECT id, party_id, tx_date, tx_time, direction, amount_cents, memo, source_type, source_ref, journal_entry_id, item_count, created_at
+           FROM party_transactions_fix_mig;`,
+        );
+        this.db.run('DROP TABLE party_transactions_fix_mig;');
+        this.db.run('COMMIT;');
+        schemaMigrated = true;
+      } catch (err) {
+        this.db.run('ROLLBACK;');
+        throw err;
+      } finally {
+        this.db.run('PRAGMA foreign_keys = ON;');
+        this.db.run('PRAGMA legacy_alter_table = OFF;');
+      }
+    }
+
     const billCols = this.queryAll<{ name: string }>('PRAGMA table_info(bills)').map((c) => c.name);
     if (!billCols.includes('labour_amount_cents')) {
       this.db.run('ALTER TABLE bills ADD COLUMN labour_amount_cents INTEGER NOT NULL DEFAULT 0;');
@@ -292,6 +382,14 @@ export class AccountingSystem {
     }
     if (!billCols.includes('previous_balance_cents')) {
       this.db.run('ALTER TABLE bills ADD COLUMN previous_balance_cents INTEGER NOT NULL DEFAULT 0;');
+      schemaMigrated = true;
+    }
+    if (!billCols.includes('mill_name')) {
+      this.db.run("ALTER TABLE bills ADD COLUMN mill_name TEXT NOT NULL DEFAULT '';");
+      schemaMigrated = true;
+    }
+    if (!billCols.includes('vehicle_number')) {
+      this.db.run("ALTER TABLE bills ADD COLUMN vehicle_number TEXT NOT NULL DEFAULT '';");
       schemaMigrated = true;
     }
 
@@ -421,18 +519,6 @@ export class AccountingSystem {
       );
     }
 
-    const staffCount = this.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM staff_members');
-    if (!staffCount || Number(staffCount.cnt) === 0) {
-      this.runStmt(
-        'INSERT INTO staff_members (name, role, phone, monthly_salary_cents, joining_date) VALUES (?, ?, ?, ?, ?)',
-        ['Bilal Ahmed', 'Store Manager', '03124455667', 4500000, today],
-      );
-      this.runStmt(
-        'INSERT INTO staff_members (name, role, phone, monthly_salary_cents, joining_date) VALUES (?, ?, ?, ?, ?)',
-        ['Usman Tariq', 'Billing & Dispatch', '03067788991', 3200000, today],
-      );
-    }
-
     const jeCount = this.queryOne<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM journal_entries');
     if (!jeCount || Number(jeCount.cnt) === 0) {
       // Seed clean, balanced opening & sample entries so all reports & Khata screens are alive on first load
@@ -510,16 +596,6 @@ export class AccountingSystem {
         memo: 'Cash received on account',
         source_type: 'MANUAL',
         counter_account_code: '1000',
-      });
-
-      // Sample Expense
-      this.recordExpense({
-        expense_date: today,
-        category: 'Office Rent',
-        account_code: '5000',
-        amount: 35000,
-        payment_mode: 'CASH',
-        memo: 'Monthly shop & warehouse rent',
       });
 
       // Sample Cashbook entry
@@ -802,7 +878,151 @@ export class AccountingSystem {
     );
   }
 
+  deleteJournalEntry(entryId: number): void {
+    const linkedBill = this.queryOne<{ id: number }>(
+      'SELECT id FROM bills WHERE journal_entry_id = ?',
+      [entryId],
+    );
+    if (linkedBill) {
+      this.deleteBill(Number(linkedBill.id));
+      return;
+    }
+
+    const linkedCashbook = this.queryOne<{ id: number }>(
+      'SELECT id FROM cashbook_entries WHERE journal_entry_id = ?',
+      [entryId],
+    );
+    if (linkedCashbook) {
+      this.deleteCashbookEntry(Number(linkedCashbook.id));
+      return;
+    }
+
+    const linkedPartyTx = this.queryOne<{ id: number }>(
+      'SELECT id FROM party_transactions WHERE journal_entry_id = ?',
+      [entryId],
+    );
+    if (linkedPartyTx) {
+      this.deletePartyTransaction(Number(linkedPartyTx.id));
+      return;
+    }
+
+    const orig = this.queryOne<{ id: number }>('SELECT id FROM journal_entries WHERE id = ?', [entryId]);
+    if (!orig) throw new Error(`Journal entry #${entryId} not found.`);
+
+    this.db.run('BEGIN TRANSACTION;');
+    try {
+      this.runStmt('DELETE FROM journal_lines WHERE entry_id = ?', [entryId]);
+      this.runStmt('DELETE FROM journal_entries WHERE id = ?', [entryId]);
+      this.db.run('COMMIT;');
+      this.persist();
+    } catch (err) {
+      this.db.run('ROLLBACK;');
+      throw err;
+    }
+  }
+
   // ---------- PARTIES & PARTY LEDGER ----------
+
+  private buildPartyJournalLines(
+    partyType: PartyType,
+    direction: 'GAVE' | 'GOT',
+    amountFloat: number,
+    customCounter = '',
+  ): JournalLineInput[] {
+    if (partyType === 'BANK') {
+      return direction === 'GAVE'
+        ? [
+            { account_code: '1010', debit: amountFloat, credit: 0 },
+            { account_code: customCounter || '1000', debit: 0, credit: amountFloat },
+          ]
+        : [
+            { account_code: customCounter || '1000', debit: amountFloat, credit: 0 },
+            { account_code: '1010', debit: 0, credit: amountFloat },
+          ];
+    }
+    if (partyType === 'SUPPLIER') {
+      return direction === 'GAVE'
+        ? [
+            { account_code: '2000', debit: amountFloat, credit: 0 },
+            { account_code: customCounter || '1000', debit: 0, credit: amountFloat },
+          ]
+        : [
+            { account_code: customCounter || '1200', debit: amountFloat, credit: 0 },
+            { account_code: '2000', debit: 0, credit: amountFloat },
+          ];
+    }
+    if (partyType === 'EXPENSE') {
+      return direction === 'GAVE'
+        ? [
+            { account_code: customCounter || '5400', debit: amountFloat, credit: 0 },
+            { account_code: '1000', debit: 0, credit: amountFloat },
+          ]
+        : [
+            { account_code: '1000', debit: amountFloat, credit: 0 },
+            { account_code: customCounter || '5400', debit: 0, credit: amountFloat },
+          ];
+    }
+    if (partyType === 'INVESTOR') {
+      return direction === 'GOT'
+        ? [
+            { account_code: customCounter || '1000', debit: amountFloat, credit: 0 },
+            { account_code: '3000', debit: 0, credit: amountFloat },
+          ]
+        : [
+            { account_code: '3000', debit: amountFloat, credit: 0 },
+            { account_code: customCounter || '1000', debit: 0, credit: amountFloat },
+          ];
+    }
+    // CUSTOMER, BOTH, OTHER
+    return direction === 'GOT'
+      ? [
+          { account_code: customCounter || '1000', debit: amountFloat, credit: 0 },
+          { account_code: '1100', debit: 0, credit: amountFloat },
+        ]
+      : [
+          { account_code: '1100', debit: amountFloat, credit: 0 },
+          { account_code: customCounter || '4000', debit: 0, credit: amountFloat },
+        ];
+  }
+
+  private replaceJournalEntryLinesInternal(
+    entryId: number,
+    entryDate: string,
+    description: string,
+    lines: JournalLineInput[],
+  ): void {
+    const parsed: Array<{ accId: number; dr: number; cr: number }> = [];
+    let totalDr = 0;
+    let totalCr = 0;
+
+    for (const line of lines) {
+      const code = String(line.account_code ?? '').trim();
+      const dr = AccountingSystem.toCents(line.debit ?? 0);
+      const cr = AccountingSystem.toCents(line.credit ?? 0);
+      const row = this.queryOne<{ id: number }>('SELECT id FROM accounts WHERE code = ?', [code]);
+      if (!row) throw new Error(`Account code '${code}' not found.`);
+      totalDr += dr;
+      totalCr += cr;
+      parsed.push({ accId: Number(row.id), dr, cr });
+    }
+
+    if (totalDr !== totalCr) {
+      throw new Error('Updated journal entry is unbalanced.');
+    }
+
+    this.runStmt('UPDATE journal_entries SET entry_date = ?, description = ? WHERE id = ?', [
+      entryDate,
+      description,
+      entryId,
+    ]);
+    this.runStmt('DELETE FROM journal_lines WHERE entry_id = ?', [entryId]);
+    for (const item of parsed) {
+      this.runStmt(
+        'INSERT INTO journal_lines (entry_id, account_id, debit_cents, credit_cents) VALUES (?, ?, ?, ?)',
+        [entryId, item.accId, item.dr, item.cr],
+      );
+    }
+  }
 
   createParty(input: {
     name: string;
@@ -815,8 +1035,8 @@ export class AccountingSystem {
   }): PartySummary {
     const name = String(input.name ?? '').trim();
     if (!name) throw new Error('Party name is required.');
-    const partyType: PartyType =
-      input.party_type === 'SUPPLIER' || input.party_type === 'BANK' ? input.party_type : 'CUSTOMER';
+    const rawType = String(input.party_type ?? 'CUSTOMER').toUpperCase() as PartyType;
+    const partyType: PartyType = VALID_PARTY_TYPES.has(rawType) ? rawType : 'CUSTOMER';
     const phone = String(input.phone ?? '').trim();
     const dueDate = String(input.due_date ?? '').trim();
     const notes = String(input.notes ?? '').trim();
@@ -862,10 +1082,8 @@ export class AccountingSystem {
 
     const name = String(input.name ?? existing.name).trim() || existing.name;
     const phone = String(input.phone ?? existing.phone).trim();
-    const partyType: PartyType =
-      input.party_type === 'CUSTOMER' || input.party_type === 'SUPPLIER' || input.party_type === 'BANK'
-        ? input.party_type
-        : existing.party_type;
+    const rawType = String(input.party_type ?? existing.party_type).toUpperCase() as PartyType;
+    const partyType: PartyType = VALID_PARTY_TYPES.has(rawType) ? rawType : existing.party_type;
     const dueDate = input.due_date !== undefined ? String(input.due_date).trim() : existing.due_date;
     const notes = input.notes !== undefined ? String(input.notes).trim() : existing.notes;
 
@@ -906,49 +1124,9 @@ export class AccountingSystem {
     const sourceType = (input.source_type || 'MANUAL').trim();
     const sourceRef = (input.source_ref || '').trim();
     const itemCount = Number(input.item_count ?? 0) || 0;
-
-    // Determine sensible double-entry lines for the party transaction
-    let lines: JournalLineInput[];
     const customCounter = (input.counter_account_code || '').trim();
 
-    if (party.party_type === 'BANK') {
-      if (direction === 'GAVE') {
-        lines = [
-          { account_code: '1010', debit: amountFloat, credit: 0 },
-          { account_code: customCounter || '1000', debit: 0, credit: amountFloat },
-        ];
-      } else {
-        lines = [
-          { account_code: customCounter || '1000', debit: amountFloat, credit: 0 },
-          { account_code: '1010', debit: 0, credit: amountFloat },
-        ];
-      }
-    } else if (party.party_type === 'SUPPLIER') {
-      if (direction === 'GAVE') {
-        lines = [
-          { account_code: '2000', debit: amountFloat, credit: 0 },
-          { account_code: customCounter || '1000', debit: 0, credit: amountFloat },
-        ];
-      } else {
-        lines = [
-          { account_code: customCounter || '1200', debit: amountFloat, credit: 0 },
-          { account_code: '2000', debit: 0, credit: amountFloat },
-        ];
-      }
-    } else {
-      // CUSTOMER
-      if (direction === 'GOT') {
-        lines = [
-          { account_code: customCounter || '1000', debit: amountFloat, credit: 0 },
-          { account_code: '1100', debit: 0, credit: amountFloat },
-        ];
-      } else {
-        lines = [
-          { account_code: '1100', debit: amountFloat, credit: 0 },
-          { account_code: customCounter || '4000', debit: 0, credit: amountFloat },
-        ];
-      }
-    }
+    const lines = this.buildPartyJournalLines(party.party_type, direction, amountFloat, customCounter);
 
     this.db.run('BEGIN TRANSACTION;');
     try {
@@ -983,6 +1161,118 @@ export class AccountingSystem {
       this.persist();
 
       return this.getPartyTransactions().find((t) => t.id === txId)!;
+    } catch (err) {
+      this.db.run('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  updatePartyTransaction(
+    txId: number,
+    input: {
+      party_id?: number;
+      direction?: 'GAVE' | 'GOT';
+      amount?: number;
+      tx_date?: string;
+      memo?: string;
+    },
+  ): PartyTransaction {
+    const existing = this.queryOne<{
+      id: number;
+      party_id: number;
+      tx_date: string;
+      direction: 'GAVE' | 'GOT';
+      amount_cents: number;
+      memo: string;
+      source_type: string;
+      journal_entry_id: number | null;
+    }>('SELECT * FROM party_transactions WHERE id = ?', [txId]);
+    if (!existing) throw new Error(`Entry #${txId} not found.`);
+    if (existing.source_type === 'BILL') {
+      throw new Error('This entry belongs to a Bill. Edit it in Bill Book.');
+    }
+
+    const partyId = input.party_id ? Number(input.party_id) : Number(existing.party_id);
+    const party = this.queryOne<{ id: number; name: string; party_type: PartyType }>(
+      'SELECT id, name, party_type FROM parties WHERE id = ?',
+      [partyId],
+    );
+    if (!party) throw new Error(`Party #${partyId} not found.`);
+
+    const direction = input.direction === 'GAVE' ? 'GAVE' : input.direction === 'GOT' ? 'GOT' : existing.direction;
+    const amountCents =
+      input.amount !== undefined ? AccountingSystem.toCents(input.amount) : Number(existing.amount_cents);
+    if (amountCents <= 0) throw new Error('Transaction amount must be greater than zero.');
+    const amountFloat = AccountingSystem.centsToFloat(amountCents);
+    const txDate = (input.tx_date || '').trim() || existing.tx_date;
+    const memo =
+      input.memo !== undefined
+        ? String(input.memo).trim() || (direction === 'GOT' ? 'Payment Received' : 'Payment / Credit Given')
+        : existing.memo;
+
+    const lines = this.buildPartyJournalLines(party.party_type, direction, amountFloat);
+
+    this.db.run('BEGIN TRANSACTION;');
+    try {
+      this.runStmt(
+        `UPDATE party_transactions
+         SET party_id = ?, tx_date = ?, direction = ?, amount_cents = ?, memo = ?
+         WHERE id = ?`,
+        [party.id, txDate, direction, amountCents, memo, txId],
+      );
+
+      if (existing.journal_entry_id) {
+        this.replaceJournalEntryLinesInternal(
+          Number(existing.journal_entry_id),
+          txDate,
+          `${party.name} (${direction === 'GOT' ? 'You Got' : 'You Gave'}): ${memo}`,
+          lines,
+        );
+      }
+
+      this.db.run('COMMIT;');
+      this.persist();
+      return this.getPartyTransactions().find((t) => t.id === txId)!;
+    } catch (err) {
+      this.db.run('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  deletePartyTransaction(txId: number): void {
+    const existing = this.queryOne<{
+      id: number;
+      source_type: string;
+      journal_entry_id: number | null;
+    }>('SELECT id, source_type, journal_entry_id FROM party_transactions WHERE id = ?', [txId]);
+    if (!existing) throw new Error(`Entry #${txId} not found.`);
+
+    if (existing.source_type === 'BILL' && existing.journal_entry_id) {
+      const bill = this.queryOne<{ id: number }>(
+        'SELECT id FROM bills WHERE journal_entry_id = ?',
+        [existing.journal_entry_id],
+      );
+      if (bill) {
+        this.deleteBill(Number(bill.id));
+        return;
+      }
+    }
+
+    this.db.run('BEGIN TRANSACTION;');
+    try {
+      this.runStmt('DELETE FROM party_transactions WHERE id = ?', [txId]);
+      if (existing.journal_entry_id) {
+        const remaining = this.queryOne<{ cnt: number }>(
+          'SELECT COUNT(*) AS cnt FROM party_transactions WHERE journal_entry_id = ?',
+          [existing.journal_entry_id],
+        );
+        if (!remaining || Number(remaining.cnt) === 0) {
+          this.runStmt('DELETE FROM journal_lines WHERE entry_id = ?', [existing.journal_entry_id]);
+          this.runStmt('DELETE FROM journal_entries WHERE id = ?', [existing.journal_entry_id]);
+        }
+      }
+      this.db.run('COMMIT;');
+      this.persist();
     } catch (err) {
       this.db.run('ROLLBACK;');
       throw err;
@@ -1046,41 +1336,7 @@ export class AccountingSystem {
           (direction === 'GOT' ? 'Payment Received' : 'Payment / Credit Given');
         const customCounter = (row.counter_account_code || '').trim() || batchCounter;
 
-        let lines: JournalLineInput[];
-        if (party.party_type === 'BANK') {
-          lines =
-            direction === 'GAVE'
-              ? [
-                  { account_code: '1010', debit: amountFloat, credit: 0 },
-                  { account_code: customCounter || '1000', debit: 0, credit: amountFloat },
-                ]
-              : [
-                  { account_code: customCounter || '1000', debit: amountFloat, credit: 0 },
-                  { account_code: '1010', debit: 0, credit: amountFloat },
-                ];
-        } else if (party.party_type === 'SUPPLIER') {
-          lines =
-            direction === 'GAVE'
-              ? [
-                  { account_code: '2000', debit: amountFloat, credit: 0 },
-                  { account_code: customCounter || '1000', debit: 0, credit: amountFloat },
-                ]
-              : [
-                  { account_code: customCounter || '1200', debit: amountFloat, credit: 0 },
-                  { account_code: '2000', debit: 0, credit: amountFloat },
-                ];
-        } else {
-          lines =
-            direction === 'GOT'
-              ? [
-                  { account_code: customCounter || '1000', debit: amountFloat, credit: 0 },
-                  { account_code: '1100', debit: 0, credit: amountFloat },
-                ]
-              : [
-                  { account_code: '1100', debit: amountFloat, credit: 0 },
-                  { account_code: customCounter || '4000', debit: 0, credit: amountFloat },
-                ];
-        }
+        const lines = this.buildPartyJournalLines(party.party_type, direction, amountFloat, customCounter);
 
         const je = this.postJournalEntryInternal(
           txDate,
@@ -1171,9 +1427,11 @@ export class AccountingSystem {
 
   getPartyTransactions(partyId?: number): PartyTransaction[] {
     let sql = `
-      SELECT pt.*, p.name AS party_name, p.party_type
+      SELECT pt.*, p.name AS party_name, p.party_type,
+             b.id AS linked_bill_id
       FROM party_transactions pt
       JOIN parties p ON p.id = pt.party_id
+      LEFT JOIN bills b ON pt.source_type = 'BILL' AND b.journal_entry_id = pt.journal_entry_id
     `;
     const params: SqlValue[] = [];
     if (partyId) {
@@ -1195,6 +1453,7 @@ export class AccountingSystem {
       source_type: string;
       source_ref: string;
       journal_entry_id: number | null;
+      linked_bill_id: number | null;
       item_count: number;
     }>(sql, params);
 
@@ -1220,6 +1479,7 @@ export class AccountingSystem {
         source_type: String(r.source_type || 'MANUAL'),
         source_ref: String(r.source_ref || ''),
         journal_entry_id: r.journal_entry_id ? Number(r.journal_entry_id) : null,
+        bill_id: r.linked_bill_id ? Number(r.linked_bill_id) : null,
         item_count: Number(r.item_count || 0),
       };
     });
@@ -1346,6 +1606,8 @@ export class AccountingSystem {
     bill_type?: 'BILL' | 'COUNTER_SALE' | 'PURCHASE_BILL';
     bill_date?: string;
     party_id?: number | null;
+    mill_name?: string;
+    vehicle_number?: string;
     labour_amount?: number;
     previous_balance?: number;
     discount_pct?: number;
@@ -1367,6 +1629,8 @@ export class AccountingSystem {
     const billDate = (input.bill_date || '').trim() || AccountingSystem.todayIso();
     const billTime = AccountingSystem.nowTime();
     const partyId = input.party_id ? Number(input.party_id) : null;
+    const millName = String(input.mill_name ?? '').trim();
+    const vehicleNumber = String(input.vehicle_number ?? '').trim();
     const labourCents = Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0));
     const notes = String(input.notes ?? '').trim();
 
@@ -1478,14 +1742,16 @@ export class AccountingSystem {
 
       this.runStmt(
         `INSERT INTO bills
-         (bill_number, bill_type, bill_date, bill_time, party_id, labour_amount_cents, previous_balance_cents, discount_pct, tax_amount_cents, subtotal_cents, total_cents, notes, journal_entry_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
+         (bill_number, bill_type, bill_date, bill_time, party_id, mill_name, vehicle_number, labour_amount_cents, previous_balance_cents, discount_pct, tax_amount_cents, subtotal_cents, total_cents, notes, journal_entry_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
         [
           billNumber,
           billType,
           billDate,
           billTime,
           partyId,
+          millName,
+          vehicleNumber,
           labourCents,
           previousBalanceCents,
           subtotalCents,
@@ -1563,6 +1829,8 @@ export class AccountingSystem {
       bill_type?: 'BILL' | 'COUNTER_SALE' | 'PURCHASE_BILL';
       bill_date?: string;
       party_id?: number | null;
+      mill_name?: string;
+      vehicle_number?: string;
       labour_amount?: number;
       previous_balance?: number;
       discount_pct?: number;
@@ -1602,6 +1870,8 @@ export class AccountingSystem {
     const billDate = (input.bill_date || '').trim() || existing.bill_date;
     const billTime = existing.bill_time || AccountingSystem.nowTime();
     const partyId = input.party_id ? Number(input.party_id) : null;
+    const millName = String(input.mill_name ?? '').trim();
+    const vehicleNumber = String(input.vehicle_number ?? '').trim();
     const labourCents = Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0));
     const previousBalanceCents = Math.round(AccountingSystem.toCents(input.previous_balance ?? 0) / 100) * 100;
     const notes = String(input.notes ?? '').trim();
@@ -1723,15 +1993,17 @@ export class AccountingSystem {
 
       this.runStmt(
         `UPDATE bills
-         SET bill_number = ?, bill_type = ?, bill_date = ?, party_id = ?, labour_amount_cents = ?,
-             previous_balance_cents = ?, discount_pct = 0, tax_amount_cents = 0, subtotal_cents = ?,
-             total_cents = ?, notes = ?, journal_entry_id = ?
+         SET bill_number = ?, bill_type = ?, bill_date = ?, party_id = ?, mill_name = ?, vehicle_number = ?,
+             labour_amount_cents = ?, previous_balance_cents = ?, discount_pct = 0, tax_amount_cents = 0,
+             subtotal_cents = ?, total_cents = ?, notes = ?, journal_entry_id = ?
          WHERE id = ?`,
         [
           billNumber,
           billType,
           billDate,
           partyId,
+          millName,
+          vehicleNumber,
           labourCents,
           previousBalanceCents,
           subtotalCents,
@@ -1870,6 +2142,8 @@ export class AccountingSystem {
       bill_time: string;
       party_id: number | null;
       party_name: string | null;
+      mill_name: string | null;
+      vehicle_number: string | null;
       labour_amount_cents: number | null;
       previous_balance_cents: number | null;
       discount_pct: number;
@@ -1925,6 +2199,8 @@ export class AccountingSystem {
           : b.bill_type === 'PURCHASE_BILL'
             ? 'Cash Supplier'
             : 'Cash Sale',
+        mill_name: String(b.mill_name || ''),
+        vehicle_number: String(b.vehicle_number || ''),
         labour_amount: AccountingSystem.centsToFloat(Number(b.labour_amount_cents ?? 0)),
         previous_balance: previousBalance,
         discount_pct: Number(b.discount_pct),
@@ -2005,6 +2281,102 @@ export class AccountingSystem {
       this.db.run('COMMIT;');
       this.persist();
       return this.getCashbookEntries().find((c) => c.id === id)!;
+    } catch (err) {
+      this.db.run('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  updateCashbookEntry(
+    entryId: number,
+    input: {
+      entry_date?: string;
+      direction?: 'IN' | 'OUT';
+      amount?: number;
+      category?: string;
+      payment_mode?: 'CASH' | 'BANK' | 'QR' | 'POS';
+      memo?: string;
+    },
+  ): CashbookEntry {
+    const existing = this.queryOne<{
+      id: number;
+      entry_date: string;
+      direction: 'IN' | 'OUT';
+      amount_cents: number;
+      category: string;
+      payment_mode: 'CASH' | 'BANK' | 'QR' | 'POS';
+      memo: string;
+      journal_entry_id: number | null;
+    }>('SELECT * FROM cashbook_entries WHERE id = ?', [entryId]);
+    if (!existing) throw new Error(`Cashbook entry #${entryId} not found.`);
+
+    const direction = input.direction === 'OUT' ? 'OUT' : input.direction === 'IN' ? 'IN' : existing.direction;
+    const amountCents =
+      input.amount !== undefined ? AccountingSystem.toCents(input.amount) : Number(existing.amount_cents);
+    if (amountCents <= 0) throw new Error('Amount must be greater than zero.');
+    const amt = AccountingSystem.centsToFloat(amountCents);
+    const entryDate = (input.entry_date || '').trim() || existing.entry_date;
+    const paymentMode = input.payment_mode || existing.payment_mode;
+    const category =
+      input.category !== undefined
+        ? String(input.category).trim() || (direction === 'IN' ? 'Cash Receipt' : 'Cash Payment')
+        : existing.category;
+    const memo = input.memo !== undefined ? String(input.memo).trim() || category : existing.memo;
+
+    const cashOrBankCode = paymentMode === 'BANK' || paymentMode === 'QR' || paymentMode === 'POS' ? '1010' : '1000';
+    const counterCode = direction === 'IN' ? '4000' : '5400';
+    const lines: JournalLineInput[] =
+      direction === 'IN'
+        ? [
+            { account_code: cashOrBankCode, debit: amt, credit: 0 },
+            { account_code: counterCode, debit: 0, credit: amt },
+          ]
+        : [
+            { account_code: counterCode, debit: amt, credit: 0 },
+            { account_code: cashOrBankCode, debit: 0, credit: amt },
+          ];
+
+    this.db.run('BEGIN TRANSACTION;');
+    try {
+      this.runStmt(
+        `UPDATE cashbook_entries
+         SET entry_date = ?, direction = ?, amount_cents = ?, category = ?, payment_mode = ?, memo = ?
+         WHERE id = ?`,
+        [entryDate, direction, amountCents, category, paymentMode, memo, entryId],
+      );
+      if (existing.journal_entry_id) {
+        this.replaceJournalEntryLinesInternal(
+          Number(existing.journal_entry_id),
+          entryDate,
+          `Cashbook ${direction === 'IN' ? 'In' : 'Out'} (${paymentMode}): ${memo}`,
+          lines,
+        );
+      }
+      this.db.run('COMMIT;');
+      this.persist();
+      return this.getCashbookEntries().find((c) => c.id === entryId)!;
+    } catch (err) {
+      this.db.run('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  deleteCashbookEntry(entryId: number): void {
+    const existing = this.queryOne<{ id: number; journal_entry_id: number | null }>(
+      'SELECT id, journal_entry_id FROM cashbook_entries WHERE id = ?',
+      [entryId],
+    );
+    if (!existing) throw new Error(`Cashbook entry #${entryId} not found.`);
+
+    this.db.run('BEGIN TRANSACTION;');
+    try {
+      this.runStmt('DELETE FROM cashbook_entries WHERE id = ?', [entryId]);
+      if (existing.journal_entry_id) {
+        this.runStmt('DELETE FROM journal_lines WHERE entry_id = ?', [existing.journal_entry_id]);
+        this.runStmt('DELETE FROM journal_entries WHERE id = ?', [existing.journal_entry_id]);
+      }
+      this.db.run('COMMIT;');
+      this.persist();
     } catch (err) {
       this.db.run('ROLLBACK;');
       throw err;
@@ -2255,13 +2627,17 @@ export class AccountingSystem {
   getAllTransactions(): UnifiedTransaction[] {
     const partyTxs = this.getPartyTransactions();
     const cashTxs = this.getCashbookEntries();
-    const expenses = this.getExpenses();
+    const bills = this.getBills();
+    const partyBillJeIds = new Set(
+      partyTxs.filter((pt) => pt.source_type === 'BILL' && pt.journal_entry_id).map((pt) => pt.journal_entry_id),
+    );
 
     const combined: Array<Omit<UnifiedTransaction, 'running_balance'> & { sortKey: string }> = [];
 
     for (const pt of partyTxs) {
       combined.push({
         id: `pt-${pt.id}`,
+        source_id: pt.id,
         date: pt.tx_date,
         time: pt.tx_time,
         party_name: pt.party_name,
@@ -2272,18 +2648,45 @@ export class AccountingSystem {
             ? 'Bill'
             : pt.source_type === 'NEW_ENTRY'
               ? pt.source_ref || 'New Entry'
-              : 'Party',
+              : pt.party_type === 'EXPENSE'
+                ? 'Expense Party'
+                : 'Party',
         direction: pt.direction,
         amount: pt.amount,
         source_type: pt.source_type,
         journal_entry_id: pt.journal_entry_id,
+        bill_id: pt.bill_id ?? null,
         sortKey: `${pt.tx_date}-${String(pt.id).padStart(6, '0')}`,
+      });
+    }
+
+    // Include cash (no-party) bills so every bill can be edited/deleted from All Transactions
+    for (const b of bills) {
+      if (b.party_id || (b.journal_entry_id && partyBillJeIds.has(b.journal_entry_id))) continue;
+      combined.push({
+        id: `bill-${b.id}`,
+        source_id: b.id,
+        date: b.bill_date,
+        time: b.bill_time,
+        party_name: b.party_name,
+        party_id: null,
+        memo: `${b.bill_type === 'PURCHASE_BILL' ? 'Purchase Bill' : 'Sale Bill'} No. ${b.bill_number}${
+          b.notes ? ` · ${b.notes}` : ''
+        }`,
+        tag: 'Bill',
+        direction: b.bill_type === 'PURCHASE_BILL' ? 'GOT' : 'GAVE',
+        amount: b.total,
+        source_type: 'BILL',
+        journal_entry_id: b.journal_entry_id,
+        bill_id: b.id,
+        sortKey: `${b.bill_date}-${String(b.id).padStart(6, '0')}`,
       });
     }
 
     for (const c of cashTxs) {
       combined.push({
         id: `cb-${c.id}`,
+        source_id: c.id,
         date: c.entry_date,
         time: c.entry_time,
         party_name: c.party_name || c.category,
@@ -2294,24 +2697,9 @@ export class AccountingSystem {
         amount: c.amount,
         source_type: 'CASH',
         journal_entry_id: c.journal_entry_id,
+        payment_mode: c.payment_mode,
+        category: c.category,
         sortKey: `${c.entry_date}-${String(c.id).padStart(6, '0')}`,
-      });
-    }
-
-    for (const e of expenses) {
-      combined.push({
-        id: `exp-${e.id}`,
-        date: e.expense_date,
-        time: '12:00 PM',
-        party_name: e.category,
-        party_id: null,
-        memo: e.memo,
-        tag: 'Expense',
-        direction: 'GAVE',
-        amount: e.amount,
-        source_type: 'EXPENSE',
-        journal_entry_id: e.journal_entry_id,
-        sortKey: `${e.expense_date}-${String(e.id).padStart(6, '0')}`,
       });
     }
 
@@ -2322,6 +2710,7 @@ export class AccountingSystem {
       running = item.direction === 'GOT' ? running + item.amount : running - item.amount;
       return {
         id: item.id,
+        source_id: item.source_id,
         date: item.date,
         time: item.time,
         party_name: item.party_name,
@@ -2333,6 +2722,9 @@ export class AccountingSystem {
         running_balance: Number(running.toFixed(2)),
         source_type: item.source_type,
         journal_entry_id: item.journal_entry_id,
+        bill_id: item.bill_id ?? null,
+        payment_mode: item.payment_mode,
+        category: item.category,
       };
     });
 
@@ -2463,11 +2855,52 @@ export class AccountingSystem {
       });
     }
 
-    const revenues = accounts.filter((a) => a.type === 'REVENUE' && a.balance_cents !== 0);
-    const expenses = accounts.filter((a) => a.type === 'EXPENSE' && a.balance_cents !== 0);
-    const totalRev = revenues.reduce((acc, a) => acc + a.balance_cents, 0);
-    const totalExp = expenses.reduce((acc, a) => acc + a.balance_cents, 0);
-    const netIncomeCents = totalRev - totalExp;
+    // Profit Formula: Total Sales (Sale Bills) - Total Purchases (Purchase Bills) - Expense Category from Party
+    const billSums = this.queryOne<{
+      sales_cents: number;
+      purchases_cents: number;
+    }>(`
+      SELECT
+        COALESCE(SUM(CASE WHEN bill_type != 'PURCHASE_BILL' THEN total_cents ELSE 0 END), 0) AS sales_cents,
+        COALESCE(SUM(CASE WHEN bill_type = 'PURCHASE_BILL' THEN total_cents ELSE 0 END), 0) AS purchases_cents
+      FROM bills
+    `);
+    const totalSalesCents = Number(billSums?.sales_cents ?? 0);
+    const totalPurchasesCents = Number(billSums?.purchases_cents ?? 0);
+
+    const expensePartyRows = this.queryAll<{
+      id: number;
+      name: string;
+      expense_cents: number;
+    }>(`
+      SELECT p.id, p.name,
+             COALESCE(SUM(CASE WHEN pt.direction = 'GAVE' THEN pt.amount_cents WHEN pt.direction = 'GOT' THEN -pt.amount_cents ELSE 0 END), 0) AS expense_cents
+      FROM parties p
+      LEFT JOIN party_transactions pt ON pt.party_id = p.id
+      WHERE p.party_type = 'EXPENSE'
+      GROUP BY p.id
+      ORDER BY p.id DESC
+    `);
+
+    const partyExpenses = expensePartyRows
+      .filter((r) => Number(r.expense_cents) !== 0)
+      .map((r) => ({
+        name: String(r.name),
+        amount: AccountingSystem.centsToFloat(Number(r.expense_cents)),
+      }));
+
+    const totalPartyExpensesCents = expensePartyRows.reduce(
+      (acc, r) => acc + Number(r.expense_cents),
+      0,
+    );
+    const grossProfitCents = totalSalesCents - totalPurchasesCents;
+    const netIncomeCents = totalSalesCents - totalPurchasesCents - totalPartyExpensesCents;
+
+    const glRevenues = accounts.filter((a) => a.type === 'REVENUE' && a.balance_cents !== 0);
+    const glExpenses = accounts.filter((a) => a.type === 'EXPENSE' && a.balance_cents !== 0);
+    const totalGlRev = glRevenues.reduce((acc, a) => acc + a.balance_cents, 0);
+    const totalGlExp = glExpenses.reduce((acc, a) => acc + a.balance_cents, 0);
+    const glNetIncomeCents = totalGlRev - totalGlExp;
 
     const assets = accounts.filter((a) => a.type === 'ASSET' && a.balance_cents !== 0);
     const liabilities = accounts.filter((a) => a.type === 'LIABILITY' && a.balance_cents !== 0);
@@ -2475,8 +2908,12 @@ export class AccountingSystem {
 
     const totalAssets = assets.reduce((acc, a) => acc + a.balance_cents, 0);
     const totalLiab = liabilities.reduce((acc, a) => acc + a.balance_cents, 0);
-    const totalEq = equities.reduce((acc, a) => acc + a.balance_cents, 0) + netIncomeCents;
+    const totalEq = equities.reduce((acc, a) => acc + a.balance_cents, 0) + glNetIncomeCents;
     const cashCents = accounts.find((a) => a.code === '1000')?.balance_cents ?? 0;
+
+    const totalSales = AccountingSystem.centsToFloat(totalSalesCents);
+    const totalPurchases = AccountingSystem.centsToFloat(totalPurchasesCents);
+    const totalPartyExpenses = AccountingSystem.centsToFloat(totalPartyExpensesCents);
 
     return {
       summary: {
@@ -2491,17 +2928,25 @@ export class AccountingSystem {
         total_credit: AccountingSystem.centsToFloat(tbCrCents),
       },
       income_statement: {
-        revenues: revenues.map((r) => ({ code: r.code, name: r.name, amount: r.balance })),
-        expenses: expenses.map((e) => ({ code: e.code, name: e.name, amount: e.balance })),
-        total_revenue: AccountingSystem.centsToFloat(totalRev),
-        total_expense: AccountingSystem.centsToFloat(totalExp),
+        total_sales: totalSales,
+        total_purchases: totalPurchases,
+        gross_profit: AccountingSystem.centsToFloat(grossProfitCents),
+        party_expenses: partyExpenses,
+        total_party_expenses: totalPartyExpenses,
+        revenues: [{ name: 'Total Sales (Sale Bills)', amount: totalSales }],
+        expenses: [
+          { name: 'Total Purchases (Purchase Bills)', amount: totalPurchases },
+          ...partyExpenses,
+        ],
+        total_revenue: totalSales,
+        total_expense: AccountingSystem.centsToFloat(totalPurchasesCents + totalPartyExpensesCents),
         net_income: AccountingSystem.centsToFloat(netIncomeCents),
       },
       balance_sheet: {
         assets: assets.map((a) => ({ code: a.code, name: a.name, amount: a.balance })),
         liabilities: liabilities.map((l) => ({ code: l.code, name: l.name, amount: l.balance })),
         equities: equities.map((eq) => ({ code: eq.code, name: eq.name, amount: eq.balance })),
-        current_net_income: AccountingSystem.centsToFloat(netIncomeCents),
+        current_net_income: AccountingSystem.centsToFloat(glNetIncomeCents),
         total_assets: AccountingSystem.centsToFloat(totalAssets),
         total_liabilities: AccountingSystem.centsToFloat(totalLiab),
         total_equity: AccountingSystem.centsToFloat(totalEq),

@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ChevronRight, Delete, Mic, MicOff, CornerDownLeft } from 'lucide-react';
-import type { AccountBalance, StockItem } from '../types/accounting.ts';
+import type { StockItem } from '../types/accounting.ts';
 import { formatMoney } from '../utils/format.ts';
 
 interface CalculatorEntryScreenProps {
   direction: 'GAVE' | 'GOT';
   partyName: string;
-  accounts: AccountBalance[];
   stockItems: StockItem[];
   initialAmount?: number;
   initialMemo?: string;
@@ -42,7 +41,6 @@ function evaluateExpression(expr: string): number {
 export const CalculatorEntryScreen: React.FC<CalculatorEntryScreenProps> = ({
   direction,
   partyName,
-  accounts,
   stockItems,
   initialAmount,
   initialMemo,
@@ -55,7 +53,7 @@ export const CalculatorEntryScreen: React.FC<CalculatorEntryScreenProps> = ({
   const [memory, setMemory] = useState(0);
   const [memo, setMemo] = useState(initialMemo || '');
   const [txDate, setTxDate] = useState(initialDate || new Date().toISOString().slice(0, 10));
-  const [counterAccount, setCounterAccount] = useState(isGot ? '1000' : '4000');
+  const counterAccount = isGot ? '1000' : '4000';
   const [showItemPicker, setShowItemPicker] = useState(false);
   const [selectedItemNames, setSelectedItemNames] = useState<string[]>([]);
   const [listening, setListening] = useState(false);
@@ -239,7 +237,7 @@ export const CalculatorEntryScreen: React.FC<CalculatorEntryScreenProps> = ({
                 <span className={`text-sm font-medium ${accentText}`}>
                   {selectedItemNames.length > 0
                     ? `Items Added (${selectedItemNames.length})`
-                    : 'Add Items / Ledger Account'}
+                    : 'Date / Quick-Add Stock Items'}
                 </span>
                 {selectedItemNames.length > 0 && (
                   <p className="text-xs text-slate-500 truncate mt-0.5">
@@ -252,34 +250,16 @@ export const CalculatorEntryScreen: React.FC<CalculatorEntryScreenProps> = ({
 
             {showItemPicker && (
               <div className="p-3 bg-slate-50 border-t border-slate-200 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Transaction Date
-                    </label>
-                    <input
-                      type="date"
-                      value={txDate}
-                      onChange={(e) => setTxDate(e.target.value)}
-                      className="w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Offset Ledger Account
-                    </label>
-                    <select
-                      value={counterAccount}
-                      onChange={(e) => setCounterAccount(e.target.value)}
-                      className="w-full h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg"
-                    >
-                      {accounts.map((a) => (
-                        <option key={a.code} value={a.code}>
-                          {a.code} — {a.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Transaction Date
+                  </label>
+                  <input
+                    type="date"
+                    value={txDate}
+                    onChange={(e) => setTxDate(e.target.value)}
+                    className="w-full sm:w-56 h-9 px-2.5 text-xs font-mono bg-white border border-slate-300 rounded-lg"
+                  />
                 </div>
 
                 {stockItems.length > 0 && (

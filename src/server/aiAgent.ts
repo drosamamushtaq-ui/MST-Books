@@ -29,13 +29,14 @@ const ACCOUNTING_TOOLS: FunctionDeclaration[] = [
   },
   {
     name: 'get_parties',
-    description: 'List all Customers, Suppliers, and Banks with their current Khata balances.',
+    description:
+      'List all Parties (Customers, Suppliers, Both, Other Persons, Investors, Expense, and Banks) with their current Khata balances.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         party_type: {
           type: Type.STRING,
-          description: 'Optional filter: CUSTOMER, SUPPLIER, or BANK',
+          description: 'Optional filter: CUSTOMER, SUPPLIER, BOTH, OTHER, INVESTOR, EXPENSE, or BANK',
         },
       },
     },
@@ -43,7 +44,7 @@ const ACCOUNTING_TOOLS: FunctionDeclaration[] = [
   {
     name: 'record_party_transaction',
     description:
-      'Record a You Gave (debit) or You Got (credit) entry for an existing customer, supplier, or bank.',
+      'Record a You Gave (debit) or You Got (credit) entry for an existing party account (customer, supplier, both, other person, investor, expense, or bank).',
     parameters: {
       type: Type.OBJECT,
       properties: {

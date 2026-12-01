@@ -33,6 +33,10 @@ function formatPdfDate(isoDate: string): string {
 
 function partyTypeUrdu(t: string): string {
   if (t === 'SUPPLIER') return 'سپلائر';
+  if (t === 'BOTH') return 'گاہک و سپلائر';
+  if (t === 'OTHER') return 'دیگر';
+  if (t === 'INVESTOR') return 'سرمایہ کار';
+  if (t === 'EXPENSE') return 'اخراجات';
   if (t === 'BANK') return 'بینک';
   return 'گاہک';
 }
@@ -58,6 +62,7 @@ function buildUrduDocumentHtml(opts: {
     rightLabel?: string;
     rightValue?: string;
     rightSub?: string;
+    rightSubLines?: string[];
     leftLabel?: string;
     leftValue?: string;
     leftSub?: string;
@@ -74,7 +79,7 @@ function buildUrduDocumentHtml(opts: {
   <meta charset="UTF-8" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -82,8 +87,9 @@ function buildUrduDocumentHtml(opts: {
       padding: 0;
       width: 794px;
       background: #FFFFFF;
-      color: #0F172A;
+      color: #000000;
       font-family: "Noto Naskh Arabic", Tahoma, Arial, sans-serif;
+      font-weight: 600;
       direction: rtl;
       -webkit-font-smoothing: antialiased;
     }
@@ -96,7 +102,7 @@ function buildUrduDocumentHtml(opts: {
       justify-content: space-between;
     }
     .top-bar {
-      height: 12px;
+      height: 14px;
       background: linear-gradient(135deg, #D9381E 0%, #EE5A24 60%, #F47920 100%);
       width: 100%;
     }
@@ -105,30 +111,31 @@ function buildUrduDocumentHtml(opts: {
       flex: 1;
     }
     .biz-header {
-      border-bottom: 1.5px solid #FCD6C6;
+      border-bottom: 2px solid #F7B59B;
       padding-bottom: 12px;
       text-align: right;
     }
     .biz-name {
       margin: 0;
-      font-size: 22px;
+      font-size: 24px;
       font-weight: 700;
-      color: #D9381E;
+      color: #C82D14;
       line-height: 1.5;
     }
     .biz-phone {
       margin: 2px 0 0 0;
-      font-size: 14px;
+      font-size: 15px;
       font-weight: 700;
-      color: #0F172A;
+      color: #000000;
       direction: ltr;
       text-align: right;
       unicode-bidi: isolate;
     }
     .biz-address {
       margin: 3px 0 0 0;
-      font-size: 13px;
-      color: #475569;
+      font-size: 14px;
+      font-weight: 600;
+      color: #1E293B;
       line-height: 1.6;
     }
     .doc-title-wrap {
@@ -137,12 +144,12 @@ function buildUrduDocumentHtml(opts: {
     }
     .doc-title {
       display: inline-block;
-      background: #FFF6F2;
-      border: 1.5px solid #FCD6C6;
-      color: #D9381E;
-      font-size: 20px;
+      background: #FFF4EE;
+      border: 2px solid #EE5A24;
+      color: #C82D14;
+      font-size: 21px;
       font-weight: 700;
-      padding: 4px 26px;
+      padding: 5px 28px;
       border-radius: 999px;
     }
     .meta-row {
@@ -151,6 +158,10 @@ function buildUrduDocumentHtml(opts: {
       align-items: flex-start;
       gap: 20px;
       margin-bottom: 16px;
+      padding: 10px 14px;
+      background: #FFF9F6;
+      border: 1.5px solid #F7B59B;
+      border-radius: 10px;
     }
     .meta-box {
       min-width: 0;
@@ -159,52 +170,60 @@ function buildUrduDocumentHtml(opts: {
       text-align: left;
     }
     .meta-label {
-      font-size: 12px;
-      color: #64748B;
+      font-size: 13px;
+      font-weight: 700;
+      color: #475569;
       margin: 0 0 2px 0;
     }
     .meta-value {
-      font-size: 16px;
+      font-size: 18px;
       font-weight: 700;
-      color: #0F172A;
+      color: #000000;
       margin: 0;
+      line-height: 1.45;
     }
     .meta-sub {
-      font-size: 12px;
-      color: #475569;
-      margin: 2px 0 0 0;
+      font-size: 14px;
+      font-weight: 700;
+      color: #1E293B;
+      margin: 3px 0 0 0;
+      line-height: 1.5;
     }
     table {
       width: 100%;
       border-collapse: collapse;
-      margin-top: 4px;
-      font-size: 13px;
+      margin-top: 6px;
+      font-size: 14.5px;
+      font-weight: 600;
     }
     thead th {
       background: #EE5A24;
       color: #FFFFFF;
       font-weight: 700;
-      padding: 8px 10px;
-      border: 1px solid #EE5A24;
+      font-size: 14.5px;
+      padding: 9px 10px;
+      border: 1.5px solid #D9381E;
       text-align: right;
     }
     thead th.center { text-align: center; }
     thead th.left { text-align: left; }
     tbody td {
-      padding: 7px 10px;
-      border: 1px solid #FCD6C6;
-      color: #0F172A;
+      padding: 8px 10px;
+      border: 1.5px solid #F7B59B;
+      color: #000000;
+      font-weight: 600;
       vertical-align: middle;
     }
     tbody tr:nth-child(even) {
       background: #FFF6F2;
     }
     tfoot td {
-      padding: 8px 10px;
-      border: 1px solid #FCD6C6;
+      padding: 9px 10px;
+      border: 1.5px solid #EE5A24;
       background: #FFEEE6;
       font-weight: 700;
-      color: #D9381E;
+      font-size: 14.5px;
+      color: #C82D14;
     }
     .num {
       direction: ltr;
@@ -212,10 +231,11 @@ function buildUrduDocumentHtml(opts: {
       text-align: left;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
+      font-weight: 700;
     }
     .center { text-align: center; }
-    .green { color: #0E8A3E; font-weight: 700; }
-    .red { color: #C62828; font-weight: 700; }
+    .green { color: #0B6E31; font-weight: 700; }
+    .red { color: #B71C1C; font-weight: 700; }
     .bold { font-weight: 700; }
     .totals-box {
       margin-top: 14px;
@@ -226,56 +246,61 @@ function buildUrduDocumentHtml(opts: {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 5px 8px;
-      font-size: 14px;
-      border-bottom: 1px solid #FCE6DC;
+      padding: 6px 8px;
+      font-size: 15px;
+      font-weight: 700;
+      color: #000000;
+      border-bottom: 1.5px solid #F7B59B;
     }
     .grand-bar {
       margin-top: 8px;
-      background: #FFF6F2;
-      border: 1.5px solid #FCD6C6;
+      background: #FFF2EC;
+      border: 2px solid #EE5A24;
       border-radius: 8px;
-      padding: 9px 14px;
+      padding: 10px 14px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 17px;
+      font-size: 18px;
       font-weight: 700;
-      color: #D9381E;
+      color: #C82D14;
     }
     .details-box {
       margin-top: 18px;
     }
     .details-title {
-      font-size: 14px;
+      font-size: 15px;
       font-weight: 700;
-      color: #D9381E;
-      border-bottom: 1.5px solid #EE5A24;
+      color: #C82D14;
+      border-bottom: 2px solid #EE5A24;
       padding-bottom: 3px;
       margin: 0 0 6px 0;
     }
     .details-text {
-      font-size: 13px;
-      color: #0F172A;
-      border-bottom: 1px solid #FCD6C6;
+      font-size: 14px;
+      font-weight: 600;
+      color: #000000;
+      border-bottom: 1.5px solid #F7B59B;
       padding-bottom: 8px;
       margin: 0;
       min-height: 22px;
-      line-height: 1.6;
+      line-height: 1.65;
     }
     .footer-bar {
       padding: 10px 36px 16px 36px;
-      border-top: 1px solid #FCD6C6;
+      border-top: 1.5px solid #F7B59B;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 11px;
-      color: #64748B;
+      font-size: 12px;
+      font-weight: 600;
+      color: #334155;
     }
     .section-row td {
-      background: #FFE8DD !important;
-      color: #D9381E;
+      background: #FFE5D8 !important;
+      color: #C82D14;
       font-weight: 700;
+      font-size: 15px;
     }
   </style>
 </head>
@@ -301,6 +326,13 @@ function buildUrduDocumentHtml(opts: {
                   ${meta.rightLabel ? `<p class="meta-label">${esc(meta.rightLabel)}</p>` : ''}
                   ${meta.rightValue ? `<p class="meta-value">${esc(meta.rightValue)}</p>` : ''}
                   ${meta.rightSub ? `<p class="meta-sub">${esc(meta.rightSub)}</p>` : ''}
+                  ${
+                    meta.rightSubLines && meta.rightSubLines.length > 0
+                      ? meta.rightSubLines
+                          .map((line) => `<p class="meta-sub">${esc(line)}</p>`)
+                          .join('')
+                      : ''
+                  }
                 </div>
                 <div class="meta-box left">
                   ${meta.leftLabel ? `<p class="meta-label">${esc(meta.leftLabel)}</p>` : ''}
@@ -511,12 +543,21 @@ export async function downloadBillPdf(profile: BusinessProfile, bill: BillView):
     </div>
   `;
 
+  const partySubLines: string[] = [];
+  if (bill.mill_name?.trim()) {
+    partySubLines.push(`مل کا نام: ${bill.mill_name.trim()}`);
+  }
+  if (bill.vehicle_number?.trim()) {
+    partySubLines.push(`گاڑی نمبر: ${bill.vehicle_number.trim()}`);
+  }
+
   const html = buildUrduDocumentHtml({
     profile,
     title: docTitle,
     meta: {
       rightLabel: partyLabel,
       rightValue: bill.party_name,
+      rightSubLines: partySubLines,
       leftLabel: `${docTitle} نمبر # ${bill.bill_number}`,
       leftValue: formatPdfDate(bill.bill_date),
       leftSub: bill.bill_time || undefined,
@@ -535,6 +576,7 @@ export async function downloadPartyLedgerPdf(
 ): Promise<void> {
   const currency = profile.currency || 'Rs';
   const balDir = party.balance >= 0 ? 'آپ نے دینے ہیں' : 'آپ نے لینے ہیں';
+  const orderedRows = [...rows].reverse();
 
   const bodyHtml = `
     <table>
@@ -549,7 +591,7 @@ export async function downloadPartyLedgerPdf(
         </tr>
       </thead>
       <tbody>
-        ${rows
+        ${orderedRows
           .map(
             (t) => `
           <tr>
@@ -708,7 +750,11 @@ export async function downloadBillBookPdf(
             <td class="center num">${idx + 1}</td>
             <td class="num bold">${esc(b.bill_number)}</td>
             <td class="num">${esc(formatPdfDate(b.bill_date))}</td>
-            <td>${esc(b.party_name)}</td>
+            <td>
+              <div class="bold">${esc(b.party_name)}</div>
+              ${b.mill_name ? `<div style="font-size:12px;color:#334155;">مل: ${esc(b.mill_name)}</div>` : ''}
+              ${b.vehicle_number ? `<div style="font-size:12px;color:#334155;">گاڑی: ${esc(b.vehicle_number)}</div>` : ''}
+            </td>
             <td class="num">${b.total_weight > 0 ? `${esc(Number(b.total_weight.toFixed(3)))} کلو` : '—'}</td>
             <td class="num">${b.labour_amount > 0 ? esc(formatMoney(b.labour_amount)) : '—'}</td>
             <td class="num bold">${esc(formatRs(b.total, currency))}</td>
@@ -751,6 +797,7 @@ export async function downloadAllTransactionsPdf(
   totals: { gave: number; got: number; net: number },
 ): Promise<void> {
   const currency = profile.currency || 'Rs';
+  const orderedTransactions = [...transactions].reverse();
 
   const bodyHtml = `
     <table>
@@ -765,7 +812,7 @@ export async function downloadAllTransactionsPdf(
         </tr>
       </thead>
       <tbody>
-        ${transactions
+        ${orderedTransactions
           .map(
             (t) => `
           <tr>
@@ -822,47 +869,68 @@ export async function downloadIncomeStatementPdf(
     <table>
       <thead>
         <tr>
-          <th style="width:130px;">زمرہ</th>
+          <th style="width:140px;">زمرہ</th>
           <th>اکاؤنٹ / تفصیل</th>
-          <th class="left" style="width:140px;">رقم</th>
+          <th class="left" style="width:150px;">رقم</th>
         </tr>
       </thead>
       <tbody>
-        <tr class="section-row"><td colspan="3">آمدنی (Revenue)</td></tr>
-        ${pl.revenues
-          .map(
-            (r) => `
-          <tr>
-            <td>آمدنی</td>
-            <td>${esc(r.name)}</td>
-            <td class="num bold">${esc(formatRs(r.amount, currency))}</td>
-          </tr>`,
-          )
-          .join('')}
+        <tr class="section-row"><td colspan="3">فروخت اور خریداری (Sales &amp; Purchases)</td></tr>
         <tr>
-          <td class="bold">ذیلی کل</td>
-          <td class="bold">کل آمدنی</td>
-          <td class="num green">${esc(formatRs(pl.total_revenue, currency))}</td>
+          <td>فروخت</td>
+          <td class="bold">کل فروخت (Sale Bills)</td>
+          <td class="num green">${esc(formatRs(pl.total_sales, currency))}</td>
         </tr>
-        <tr class="section-row"><td colspan="3">کاروباری اخراجات (Expenses)</td></tr>
-        ${pl.expenses
-          .map(
-            (e) => `
-          <tr>
-            <td>اخراجات</td>
-            <td>${esc(e.name)}</td>
-            <td class="num bold">${esc(formatRs(e.amount, currency))}</td>
-          </tr>`,
-          )
-          .join('')}
+        <tr>
+          <td>خریداری</td>
+          <td class="bold">کل خریداری (Purchase Bills)</td>
+          <td class="num red">- ${esc(formatRs(pl.total_purchases, currency))}</td>
+        </tr>
         <tr>
           <td class="bold">ذیلی کل</td>
-          <td class="bold">کل اخراجات</td>
-          <td class="num red">${esc(formatRs(pl.total_expense, currency))}</td>
+          <td class="bold">خام منافع (فروخت − خریداری)</td>
+          <td class="num ${pl.gross_profit >= 0 ? 'green' : 'red'}">${pl.gross_profit < 0 ? '-' : ''}${esc(formatRs(pl.gross_profit, currency))}</td>
+        </tr>
+
+        <tr class="section-row"><td colspan="3">اخراجات از پارٹی (Expense Category from Party)</td></tr>
+        ${
+          pl.party_expenses.length === 0
+            ? `<tr>
+                <td>اخراجات</td>
+                <td>کوئی پارٹی اخراجات درج نہیں ہیں</td>
+                <td class="num">${esc(formatRs(0, currency))}</td>
+              </tr>`
+            : pl.party_expenses
+                .map(
+                  (e) => `
+                <tr>
+                  <td>پارٹی اخراجات</td>
+                  <td class="bold">${esc(e.name)}</td>
+                  <td class="num red">${esc(formatRs(e.amount, currency))}</td>
+                </tr>`,
+                )
+                .join('')
+        }
+        <tr>
+          <td class="bold">ذیلی کل</td>
+          <td class="bold">کل پارٹی اخراجات (Expense Party)</td>
+          <td class="num red">- ${esc(formatRs(pl.total_party_expenses, currency))}</td>
         </tr>
       </tbody>
     </table>
     <div class="totals-box">
+      <div class="total-line">
+        <span>کل فروخت</span>
+        <span class="num green">${esc(formatRs(pl.total_sales, currency))}</span>
+      </div>
+      <div class="total-line">
+        <span>کل خریداری</span>
+        <span class="num red">- ${esc(formatRs(pl.total_purchases, currency))}</span>
+      </div>
+      <div class="total-line">
+        <span>کل اخراجات از پارٹی</span>
+        <span class="num red">- ${esc(formatRs(pl.total_party_expenses, currency))}</span>
+      </div>
       <div class="grand-bar">
         <span>${pl.net_income >= 0 ? 'خالص منافع' : 'خالص نقصان'}</span>
         <span class="num">${pl.net_income < 0 ? '-' : ''}${esc(formatRs(pl.net_income, currency))}</span>
@@ -874,8 +942,8 @@ export async function downloadIncomeStatementPdf(
     profile,
     title: 'نفع و نقصان کی رپورٹ',
     meta: {
-      rightLabel: 'مدت:',
-      rightValue: 'موجودہ کھاتہ مدت',
+      rightLabel: 'حساب کتاب فارمولا:',
+      rightValue: 'فروخت − خریداری − پارٹی اخراجات',
       leftLabel: pl.net_income >= 0 ? 'خالص منافع' : 'خالص نقصان',
       leftValue: `${pl.net_income < 0 ? '-' : ''}${formatRs(pl.net_income, currency)}`,
       leftSub: formatPdfDate(new Date().toISOString().slice(0, 10)),
@@ -1036,8 +1104,9 @@ export async function downloadGeneralLedgerPdf(
   profile: BusinessProfile,
   entries: JournalEntryView[],
 ): Promise<void> {
+  const orderedEntries = [...entries].reverse();
   const rowsHtml: string[] = [];
-  for (const e of entries) {
+  for (const e of orderedEntries) {
     e.lines.forEach((l, idx) => {
       rowsHtml.push(`
         <tr>

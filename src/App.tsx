@@ -2,16 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BarChart3,
-  BookOpen,
   ChevronRight,
-  CreditCard,
-  FileText,
   Home,
   LayoutGrid,
   ListPlus,
   Menu,
   Package,
-  QrCode,
   Receipt,
   Sparkles,
   Users,
@@ -27,16 +23,12 @@ import { NewEntryView } from './components/NewEntryView.tsx';
 import {
   BusinessProfileModal,
   CashbookView,
-  ExpenseView,
-  PaymentCollectModal,
-  StaffView,
   StockBookView,
 } from './components/KhataModules.tsx';
 import { PartyViews } from './components/PartyViews.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { VoiceAssistantPanel } from './components/VoiceAssistantPanel.tsx';
 import type {
-  AccountType,
   AiExtractedTransaction,
   BatchPartyEntryPayload,
   BusinessProfile,
@@ -54,8 +46,6 @@ type ScreenView =
   | 'bills'
   | 'cashbook'
   | 'stock'
-  | 'staff'
-  | 'expense'
   | 'transactions'
   | 'reports'
   | 'calculator';
@@ -67,6 +57,7 @@ export default function App() {
   const [loadingDash, setLoadingDash] = useState(true);
 
   const [selectedPartyId, setSelectedPartyId] = useState<number | null>(null);
+  const [billEditId, setBillEditId] = useState<number | null>(null);
 
   // Choice Sheet -> Calculator Flow
   const [choiceSheet, setChoiceSheet] = useState<{
@@ -85,7 +76,6 @@ export default function App() {
 
   // Modals
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
-  const [paymentModalMode, setPaymentModalMode] = useState<'POS' | 'QR' | null>(null);
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   // AI Assistant state
@@ -270,7 +260,15 @@ export default function App() {
     if (target !== 'party') {
       setSelectedPartyId(null);
     }
+    if (target !== 'bills') {
+      setBillEditId(null);
+    }
     setScreen(target);
+  };
+
+  const openEditBillFromAnywhere = (billId: number) => {
+    setBillEditId(billId);
+    setScreen('bills');
   };
 
   const khataTiles: Array<{
@@ -284,8 +282,6 @@ export default function App() {
     { id: 'cashbook', label: 'Cash', icon: Wallet },
     { id: 'stock', label: 'Stock', icon: Package },
     { id: 'bills', label: 'Bills', icon: Receipt },
-    { id: 'staff', label: 'Staff', icon: BookOpen },
-    { id: 'expense', label: 'Expense', icon: FileText },
     { id: 'transactions', label: 'All Entries', icon: LayoutGrid },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
   ];
@@ -297,8 +293,6 @@ export default function App() {
     { id: 'bills', label: 'Bill Book', icon: Receipt },
     { id: 'cashbook', label: 'Cashbook', icon: Wallet },
     { id: 'stock', label: 'Stock Book', icon: Package },
-    { id: 'staff', label: 'Staff & Payroll', icon: BookOpen },
-    { id: 'expense', label: 'Expenses', icon: FileText },
     { id: 'transactions', label: 'All Transactions', icon: LayoutGrid },
     { id: 'reports', label: 'Financial Reports', icon: BarChart3 },
   ];
@@ -505,52 +499,6 @@ export default function App() {
                     </div>
                   </section>
 
-                  {/* PAYMENTS Section matching Screenshot 8 */}
-                  <section className="space-y-2.5">
-                    <h2 className="text-xs font-semibold tracking-wider text-slate-500 uppercase px-1">
-                      PAYMENTS
-                    </h2>
-                    <div className="grid grid-cols-2 gap-3.5">
-                      <button
-                        type="button"
-                        onClick={() => setPaymentModalMode('POS')}
-                        className="khata-card-dark text-white rounded-3xl p-5 text-left flex flex-col justify-between min-h-[155px] shadow-md hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer"
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="w-11 h-11 rounded-2xl bg-[#FDB913]/15 border border-[#FDB913]/30 flex items-center justify-center">
-                            <CreditCard className="w-6 h-6 text-[#FDB913]" />
-                          </div>
-                          <ChevronRight className="w-5 h-5 text-white/80" />
-                        </div>
-                        <div className="mt-4">
-                          <p className="text-lg font-bold font-display">POS</p>
-                          <p className="text-xs text-white/75 mt-0.5 leading-snug">
-                            Accept card payments & post directly to Cashbook.
-                          </p>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setPaymentModalMode('QR')}
-                        className="khata-card-dark text-white rounded-3xl p-5 text-left flex flex-col justify-between min-h-[155px] shadow-md hover:brightness-110 active:scale-[0.98] transition-all cursor-pointer"
-                      >
-                        <div className="flex items-start justify-between">
-                          <div className="w-11 h-11 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center">
-                            <QrCode className="w-6 h-6 text-white" />
-                          </div>
-                          <ChevronRight className="w-5 h-5 text-white/80" />
-                        </div>
-                        <div className="mt-4">
-                          <p className="text-lg font-bold font-display">QR</p>
-                          <p className="text-xs text-white/75 mt-0.5 leading-snug">
-                            Share your business QR and record instant receipts.
-                          </p>
-                        </div>
-                      </button>
-                    </div>
-                  </section>
-
                   {/* ACCOUNTING & REPORTS SHORTCUTS */}
                   <section className="space-y-2.5">
                     <h2 className="text-xs font-semibold tracking-wider text-slate-500 uppercase px-1">
@@ -569,7 +517,7 @@ export default function App() {
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-slate-900">ALL TRANSACTIONS</p>
                             <p className="text-xs text-slate-600 truncate">
-                              Unified feed of Party, Bill, Cash & Expense entries
+                              Unified feed of Party, Bill & Cashbook entries
                             </p>
                           </div>
                         </div>
@@ -628,6 +576,13 @@ export default function App() {
                   onUpdateParty={async (id, payload) => {
                     await apiPut(`/api/parties/${id}`, payload);
                   }}
+                  onUpdateTransaction={async (txId, payload) => {
+                    await apiPut(`/api/party-transactions/${txId}`, payload);
+                  }}
+                  onDeleteTransaction={async (txId) => {
+                    await apiDelete(`/api/party-transactions/${txId}`);
+                  }}
+                  onEditBill={openEditBillFromAnywhere}
                 />
               )}
 
@@ -636,13 +591,7 @@ export default function App() {
                 <NewEntryView
                   profile={profile}
                   parties={dashData?.parties ?? []}
-                  accounts={dashData?.accounts ?? []}
-                  partyTransactions={dashData?.party_transactions ?? []}
                   onBackHome={() => navigateTo('home')}
-                  onSelectParty={(pid) => {
-                    setSelectedPartyId(pid);
-                    setScreen('party');
-                  }}
                   onOpenAllTransactions={() => navigateTo('transactions')}
                   onSaveBatch={async (payload: BatchPartyEntryPayload) => {
                     return await apiPost<{ batch_ref: string; count: number }>(
@@ -668,7 +617,6 @@ export default function App() {
                 <CalculatorEntryScreen
                   direction={calcState.direction}
                   partyName={calcState.party.name}
-                  accounts={dashData?.accounts ?? []}
                   stockItems={dashData?.stock ?? []}
                   initialAmount={calcState.initialAmount}
                   initialMemo={calcState.initialMemo}
@@ -698,6 +646,8 @@ export default function App() {
                   bills={dashData?.bills ?? []}
                   parties={dashData?.parties ?? []}
                   stockItems={dashData?.stock ?? []}
+                  initialEditBillId={billEditId}
+                  onClearInitialEdit={() => setBillEditId(null)}
                   onBackHome={() => navigateTo('home')}
                   onOpenStockBook={() => navigateTo('stock')}
                   onCreateBill={async (payload) => {
@@ -730,6 +680,12 @@ export default function App() {
                   onAddEntry={async (payload) => {
                     await apiPost('/api/cashbook', payload);
                   }}
+                  onUpdateEntry={async (id, payload) => {
+                    await apiPut(`/api/cashbook/${id}`, payload);
+                  }}
+                  onDeleteEntry={async (id) => {
+                    await apiDelete(`/api/cashbook/${id}`);
+                  }}
                 />
               )}
 
@@ -748,35 +704,6 @@ export default function App() {
                 />
               )}
 
-              {/* STAFF & PAYROLL */}
-              {screen === 'staff' && (
-                <StaffView
-                  profile={profile}
-                  staff={dashData?.staff ?? []}
-                  payments={dashData?.staff_payments ?? []}
-                  onBackHome={() => navigateTo('home')}
-                  onAddStaff={async (payload) => {
-                    await apiPost('/api/staff', payload);
-                  }}
-                  onPayStaff={async (staffId, payload) => {
-                    await apiPost(`/api/staff/${staffId}/pay`, payload);
-                  }}
-                />
-              )}
-
-              {/* EXPENSE BOOK */}
-              {screen === 'expense' && (
-                <ExpenseView
-                  profile={profile}
-                  expenses={dashData?.expenses ?? []}
-                  accounts={dashData?.accounts ?? []}
-                  onBackHome={() => navigateTo('home')}
-                  onAddExpense={async (payload) => {
-                    await apiPost('/api/expenses', payload);
-                  }}
-                />
-              )}
-
               {/* ALL TRANSACTIONS */}
               {screen === 'transactions' && (
                 <AllTransactionsView
@@ -790,6 +717,22 @@ export default function App() {
                   onSelectParty={(pid) => {
                     setSelectedPartyId(pid);
                     setScreen('party');
+                  }}
+                  onUpdatePartyTx={async (txId, payload) => {
+                    await apiPut(`/api/party-transactions/${txId}`, payload);
+                  }}
+                  onDeletePartyTx={async (txId) => {
+                    await apiDelete(`/api/party-transactions/${txId}`);
+                  }}
+                  onUpdateCashbook={async (id, payload) => {
+                    await apiPut(`/api/cashbook/${id}`, payload);
+                  }}
+                  onDeleteCashbook={async (id) => {
+                    await apiDelete(`/api/cashbook/${id}`);
+                  }}
+                  onEditBill={openEditBillFromAnywhere}
+                  onDeleteBill={async (id) => {
+                    await apiDelete(`/api/bills/${id}`);
                   }}
                 />
               )}
@@ -805,8 +748,8 @@ export default function App() {
                   onReverseEntry={async (entryId) => {
                     await apiPost(`/api/entries/${entryId}/reverse`, {});
                   }}
-                  onCreateAccount={async (code, name, acctType) => {
-                    await apiPost('/api/accounts', { code, name, acct_type: acctType });
+                  onDeleteEntry={async (entryId) => {
+                    await apiDelete(`/api/entries/${entryId}`);
                   }}
                 />
               )}
@@ -901,16 +844,6 @@ export default function App() {
         onResetChat={async () => {
           await fetch('/api/chat/reset', { method: 'POST' });
           setTurns([]);
-        }}
-      />
-
-      {/* POS & QR Collect Modals */}
-      <PaymentCollectModal
-        mode={paymentModalMode}
-        profile={profile}
-        onClose={() => setPaymentModalMode(null)}
-        onRecordPayment={async (payload) => {
-          await apiPost('/api/cashbook', payload);
         }}
       />
 

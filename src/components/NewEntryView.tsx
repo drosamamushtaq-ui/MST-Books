@@ -10,14 +10,13 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  AccountBalance,
   BatchPartyEntryPayload,
   BusinessProfile,
   PartySummary,
-  PartyTransaction,
   PartyType,
 } from '../types/accounting.ts';
-import { formatKhataDate, formatMoney, formatRs } from '../utils/format.ts';
+import { formatRs } from '../utils/format.ts';
+import { PartyPickerField } from './PartyPickerModal.tsx';
 
 interface NewEntryRow {
   uid: string;
@@ -30,10 +29,7 @@ interface NewEntryRow {
 interface NewEntryViewProps {
   profile: BusinessProfile;
   parties: PartySummary[];
-  accounts: AccountBalance[];
-  partyTransactions: PartyTransaction[];
   onBackHome: () => void;
-  onSelectParty: (partyId: number) => void;
   onOpenAllTransactions: () => void;
   onSaveBatch: (
     payload: BatchPartyEntryPayload,
@@ -46,6 +42,26 @@ interface NewEntryViewProps {
     opening_direction?: 'GAVE' | 'GOT';
   }) => Promise<PartySummary>;
 }
+
+const PARTY_CATEGORY_OPTIONS: Array<{ value: PartyType; label: string; groupLabel: string }> = [
+  { value: 'CUSTOMER', label: 'Customer', groupLabel: 'Customers' },
+  { value: 'SUPPLIER', label: 'Supplier', groupLabel: 'Suppliers' },
+  { value: 'BOTH', label: 'Cust & Sup', groupLabel: 'Both (Customers & Suppliers)' },
+  { value: 'OTHER', label: 'Other Person', groupLabel: 'Other Persons' },
+  { value: 'INVESTOR', label: 'Investor', groupLabel: 'Investors' },
+  { value: 'EXPENSE', label: 'Expense', groupLabel: 'Expense' },
+  { value: 'BANK', label: 'Bank', groupLabel: 'Banks' },
+];
+
+const PARTY_TYPE_LABELS: Record<PartyType, string> = {
+  CUSTOMER: 'Customer',
+  SUPPLIER: 'Supplier',
+  BOTH: 'Cust & Sup',
+  OTHER: 'Other Person',
+  INVESTOR: 'Investor',
+  EXPENSE: 'Expense',
+  BANK: 'Bank',
+};
 
 function makeEmptyRow(index: number): NewEntryRow {
   return {
@@ -60,17 +76,13 @@ function makeEmptyRow(index: number): NewEntryRow {
 export const NewEntryView: React.FC<NewEntryViewProps> = ({
   profile,
   parties,
-  accounts,
-  partyTransactions,
   onBackHome,
-  onSelectParty,
   onOpenAllTransactions,
   onSaveBatch,
   onCreateParty,
 }) => {
   const [txDate, setTxDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [reference, setReference] = useState('');
-  const [counterAccount, setCounterAccount] = useState('');
   const [rows, setRows] = useState<NewEntryRow[]>([
     makeEmptyRow(1),
     makeEmptyRow(2),
@@ -93,14 +105,6 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
     const map = new Map<number, PartySummary>();
     for (const p of parties) map.set(p.id, p);
     return map;
-  }, [parties]);
-
-  const groupedParties = useMemo(() => {
-    return {
-      CUSTOMER: parties.filter((p) => p.party_type === 'CUSTOMER'),
-      SUPPLIER: parties.filter((p) => p.party_type === 'SUPPLIER'),
-      BANK: parties.filter((p) => p.party_type === 'BANK'),
-    };
   }, [parties]);
 
   const totals = useMemo(() => {
@@ -126,11 +130,6 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
       validCount,
     };
   }, [rows]);
-
-  const recentEntries = useMemo(() => {
-    const batchRows = partyTransactions.filter((t) => t.source_type === 'NEW_ENTRY');
-    return (batchRows.length > 0 ? batchRows : partyTransactions).slice(0, 8);
-  }, [partyTransactions]);
 
   const updateRow = (uid: string, patch: Partial<NewEntryRow>) => {
     setError(null);
@@ -218,7 +217,6 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
       const res = await onSaveBatch({
         tx_date: txDate,
         reference: reference.trim() || undefined,
-        counter_account_code: counterAccount || undefined,
         rows: preparedRows,
       });
       setSuccessInfo({ batchRef: res.batch_ref, count: res.count });
@@ -292,9 +290,7 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
 
     return (
       <p className="text-[11px] text-slate-500 mt-1 font-mono tabular-nums truncate">
-        <span>
-          {party.party_type.charAt(0) + party.party_type.slice(1).toLowerCase()}
-        </span>
+        <span>{PARTY_TYPE_LABELS[party.party_type]}</span>
         <span aria-hidden="true"> · </span>
         <span>
           Bal: {formatRs(party.balance, profile.currency)}{' '}
@@ -311,39 +307,6 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
       </p>
     );
   };
-
-  const renderPartyOptions = () => (
-    <>
-      <option value="">Select party account...</option>
-      {groupedParties.CUSTOMER.length > 0 && (
-        <optgroup label="Customers">
-          {groupedParties.CUSTOMER.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} ({formatRs(p.balance, profile.currency)} {p.balance >= 0 ? 'Give' : 'Get'})
-            </option>
-          ))}
-        </optgroup>
-      )}
-      {groupedParties.SUPPLIER.length > 0 && (
-        <optgroup label="Suppliers">
-          {groupedParties.SUPPLIER.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} ({formatRs(p.balance, profile.currency)} {p.balance >= 0 ? 'Give' : 'Get'})
-            </option>
-          ))}
-        </optgroup>
-      )}
-      {groupedParties.BANK.length > 0 && (
-        <optgroup label="Banks">
-          {groupedParties.BANK.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name} ({formatRs(p.balance, profile.currency)} {p.balance >= 0 ? 'Give' : 'Get'})
-            </option>
-          ))}
-        </optgroup>
-      )}
-    </>
-  );
 
   return (
     <div className="space-y-4 pb-24 lg:pb-6">
@@ -381,7 +344,7 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
 
         {/* Floating Voucher Header Controls */}
         <div className="px-4 -mt-6 pb-4">
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
               <span className="text-[11px] font-medium text-slate-500 flex items-center gap-1 mb-1">
                 <Calendar className="w-3.5 h-3.5 text-[#D9381E]" />
@@ -406,24 +369,6 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
                 placeholder="Auto (e.g. NE-0001)"
                 className="w-full h-10 px-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#EE5A24]"
               />
-            </label>
-
-            <label className="block">
-              <span className="block text-[11px] font-medium text-slate-500 mb-1">
-                Settlement / Offset Account
-              </span>
-              <select
-                value={counterAccount}
-                onChange={(e) => setCounterAccount(e.target.value)}
-                className="w-full h-10 px-3 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-[#EE5A24]"
-              >
-                <option value="">Auto (Smart Default)</option>
-                {accounts.map((acc) => (
-                  <option key={acc.code} value={acc.code}>
-                    {acc.code} — {acc.name}
-                  </option>
-                ))}
-              </select>
             </label>
           </div>
         </div>
@@ -495,14 +440,16 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
                   </div>
 
                   <div className="col-span-4 min-w-0">
-                    <select
+                    <PartyPickerField
+                      parties={parties}
                       value={row.partyId}
-                      onChange={(e) => updateRow(row.uid, { partyId: e.target.value })}
-                      aria-label={`Party account for row ${index + 1}`}
-                      className="w-full h-10 px-2.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
-                    >
-                      {renderPartyOptions()}
-                    </select>
+                      onChange={(nextId) => updateRow(row.uid, { partyId: nextId })}
+                      currency={profile.currency}
+                      placeholder="Select party account..."
+                      onRequestNewParty={() => openQuickPartyModal(row.uid)}
+                      compact
+                      ariaLabel={`Party account for row ${index + 1}`}
+                    />
                     {renderBalancePreview(row)}
                   </div>
 
@@ -589,14 +536,15 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
                   </div>
 
                   <div>
-                    <select
+                    <PartyPickerField
+                      parties={parties}
                       value={row.partyId}
-                      onChange={(e) => updateRow(row.uid, { partyId: e.target.value })}
-                      aria-label={`Party account for entry ${index + 1}`}
-                      className="w-full h-11 px-3 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
-                    >
-                      {renderPartyOptions()}
-                    </select>
+                      onChange={(nextId) => updateRow(row.uid, { partyId: nextId })}
+                      currency={profile.currency}
+                      placeholder="Tap to select party account..."
+                      onRequestNewParty={() => openQuickPartyModal(row.uid)}
+                      ariaLabel={`Party account for entry ${index + 1}`}
+                    />
                     {renderBalancePreview(row)}
                   </div>
 
@@ -672,6 +620,20 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
             >
               + 3 Rows
             </button>
+            <button
+              type="button"
+              onClick={() => addRows(6)}
+              className="h-10 px-3.5 rounded-xl bg-white border border-slate-300 hover:border-[#EE5A24] text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
+            >
+              + 6 Rows
+            </button>
+            <button
+              type="button"
+              onClick={() => addRows(9)}
+              className="h-10 px-3.5 rounded-xl bg-white border border-slate-300 hover:border-[#EE5A24] text-xs font-semibold text-slate-700 cursor-pointer whitespace-nowrap"
+            >
+              + 9 Rows
+            </button>
           </div>
 
           <button
@@ -746,61 +708,6 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
         </div>
       </form>
 
-      {/* Recent Party Entries Feed */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-900">Recent Party Entries</h3>
-          <button
-            type="button"
-            onClick={onOpenAllTransactions}
-            className="text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer"
-          >
-            See All
-          </button>
-        </div>
-
-        {recentEntries.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-500">
-            No party entries recorded yet.
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {recentEntries.map((tx) => (
-              <button
-                key={tx.id}
-                type="button"
-                onClick={() => onSelectParty(tx.party_id)}
-                className="w-full px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50 text-left transition-colors cursor-pointer"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-sm font-semibold text-slate-900 truncate">
-                    {tx.party_name}
-                  </p>
-                  <p className="text-xs text-slate-600 truncate">{tx.memo}</p>
-                  <p className="text-[11px] text-slate-400">
-                    {formatKhataDate(tx.tx_date)} · {tx.tx_time}
-                    {tx.source_ref ? ` · ${tx.source_ref}` : ''}
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p
-                    className={`text-sm font-bold font-mono tabular-nums ${
-                      tx.direction === 'GAVE' ? 'text-[#C62828]' : 'text-[#0E8A3E]'
-                    }`}
-                  >
-                    {tx.direction === 'GAVE' ? 'Dr ' : 'Cr '}
-                    {profile.currency} {formatMoney(tx.amount)}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {tx.direction === 'GAVE' ? 'Debit (Gave)' : 'Credit (Got)'}
-                  </p>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
       {/* Quick Add Party Modal */}
       {addPartyOpen && (
         <div
@@ -826,22 +733,22 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
             </div>
             <div className="p-5 space-y-3.5">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">
-                  Account Type
+                <label className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Account Category
                 </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['CUSTOMER', 'SUPPLIER', 'BANK'] as PartyType[]).map((t) => (
+                <div className="flex flex-wrap gap-1.5">
+                  {PARTY_CATEGORY_OPTIONS.map((t) => (
                     <button
-                      key={t}
+                      key={t.value}
                       type="button"
-                      onClick={() => setNewType(t)}
-                      className={`h-10 rounded-xl text-xs font-semibold border cursor-pointer ${
-                        newType === t
+                      onClick={() => setNewType(t.value)}
+                      className={`px-3 h-9 rounded-xl text-xs font-semibold border cursor-pointer ${
+                        newType === t.value
                           ? 'bg-[#EE5A24] border-[#EE5A24] text-white'
                           : 'bg-slate-50 border-slate-200 text-slate-700'
                       }`}
                     >
-                      {t.charAt(0) + t.slice(1).toLowerCase()}
+                      {t.label}
                     </button>
                   ))}
                 </div>
