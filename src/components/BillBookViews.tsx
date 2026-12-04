@@ -67,6 +67,8 @@ interface BillBookViewsProps {
   stockItems: StockItem[];
   initialEditBillId?: number | null;
   onClearInitialEdit?: () => void;
+  initialCreateBillType?: 'BILL' | 'PURCHASE_BILL' | null;
+  onClearInitialCreate?: () => void;
   onBackHome: () => void;
   onOpenStockBook: () => void;
   onCreateBill: (payload: BillMutationPayload) => Promise<void>;
@@ -174,6 +176,8 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   stockItems,
   initialEditBillId,
   onClearInitialEdit,
+  initialCreateBillType,
+  onClearInitialCreate,
   onBackHome,
   onOpenStockBook,
   onCreateBill,
@@ -324,10 +328,12 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     }
   };
 
-  const openCreate = () => {
+  const openCreate = (targetType?: 'BILL' | 'PURCHASE_BILL') => {
+    const chosenType = targetType ?? billTab;
     setEditingBillId(null);
+    setBillTab(chosenType);
     setBillNumber(String(bills.length + 1));
-    setBillType(billTab);
+    setBillType(chosenType);
     setBillDate(today);
     setPartyId('');
     setMillName('');
@@ -397,6 +403,12 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
       onClearInitialEdit?.();
     }
   }, [initialEditBillId, bills]);
+
+  useEffect(() => {
+    if (!initialCreateBillType) return;
+    openCreate(initialCreateBillType);
+    onClearInitialCreate?.();
+  }, [initialCreateBillType]);
 
   const handlePartyChange = (nextPartyId: string, nextBillType = billType) => {
     setPartyId(nextPartyId);
@@ -1998,7 +2010,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
       <div className="flex justify-end">
         <button
           type="button"
-          onClick={openCreate}
+          onClick={() => openCreate()}
           className="h-12 px-5 rounded-full khata-gradient text-white font-bold text-xs tracking-wide shadow-lg shadow-orange-600/25 inline-flex items-center gap-2 hover:brightness-95 active:scale-95 transition-all cursor-pointer"
         >
           <Plus className="w-4 h-4" />

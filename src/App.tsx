@@ -3,12 +3,14 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   BarChart3,
   ChevronRight,
+  FilePlus2,
   Home,
   LayoutGrid,
   ListPlus,
   Menu,
   Package,
   Receipt,
+  ShoppingBag,
   Sparkles,
   Users,
   Wallet,
@@ -58,6 +60,7 @@ export default function App() {
 
   const [selectedPartyId, setSelectedPartyId] = useState<number | null>(null);
   const [billEditId, setBillEditId] = useState<number | null>(null);
+  const [billCreateType, setBillCreateType] = useState<'BILL' | 'PURCHASE_BILL' | null>(null);
 
   // Choice Sheet -> Calculator Flow
   const [choiceSheet, setChoiceSheet] = useState<{
@@ -256,18 +259,36 @@ export default function App() {
     return { give, get };
   }, [dashData]);
 
+  const allTransactionsNet = useMemo(() => {
+    let gave = 0;
+    let got = 0;
+    for (const tx of dashData?.all_transactions ?? []) {
+      if (tx.direction === 'GAVE') gave += tx.amount;
+      else got += tx.amount;
+    }
+    return got - gave;
+  }, [dashData]);
+
   const navigateTo = (target: ScreenView) => {
     if (target !== 'party') {
       setSelectedPartyId(null);
     }
     if (target !== 'bills') {
       setBillEditId(null);
+      setBillCreateType(null);
     }
     setScreen(target);
   };
 
   const openEditBillFromAnywhere = (billId: number) => {
+    setBillCreateType(null);
     setBillEditId(billId);
+    setScreen('bills');
+  };
+
+  const openCreateBillFromHome = (type: 'BILL' | 'PURCHASE_BILL') => {
+    setBillEditId(null);
+    setBillCreateType(type);
     setScreen('bills');
   };
 
@@ -409,8 +430,8 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Desktop Quick Financial Strip */}
-                  <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                  {/* Quick Financial Strip */}
+                  <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <button
                       type="button"
                       onClick={() => navigateTo('party')}
@@ -434,7 +455,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigateTo('cashbook')}
-                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
+                      className="col-span-2 sm:col-span-1 bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
                     >
                       <p className="text-xs text-slate-500">Cash in Hand</p>
                       <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
@@ -443,39 +464,46 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => {
-                        setReportTab('pl');
-                        navigateTo('reports');
-                      }}
+                      onClick={() => navigateTo('bills')}
                       className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
                     >
-                      <p className="text-xs text-slate-500">Net Profit / Loss</p>
+                      <p className="text-xs text-slate-500">Total Sale</p>
+                      <p className="text-lg font-bold font-mono tabular-nums text-[#0E8A3E] mt-1">
+                        {formatRs(dashData?.reports.income_statement.total_sales ?? 0, profile.currency)}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('bills')}
+                      className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
+                    >
+                      <p className="text-xs text-slate-500">Total Purchase</p>
+                      <p className="text-lg font-bold font-mono tabular-nums text-[#C62828] mt-1">
+                        {formatRs(dashData?.reports.income_statement.total_purchases ?? 0, profile.currency)}
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('transactions')}
+                      className="col-span-2 sm:col-span-1 bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
+                    >
+                      <p className="text-xs text-slate-500">All Transactions Net Balance</p>
                       <p
                         className={`text-lg font-bold font-mono tabular-nums mt-1 ${
-                          (summary?.net_income ?? 0) >= 0 ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                          allTransactionsNet >= 0 ? 'text-[#0E8A3E]' : 'text-[#C62828]'
                         }`}
                       >
-                        {(summary?.net_income ?? 0) < 0 ? '-' : ''}
-                        {formatRs(summary?.net_income, profile.currency)}
+                        {allTransactionsNet < 0 ? '-' : ''}
+                        {formatRs(allTransactionsNet, profile.currency)}
                       </p>
                     </button>
                   </section>
 
-                  {/* KHATA Section matching Screenshot 8 */}
+                  {/* KHATA Section */}
                   <section className="space-y-2.5">
-                    <div className="flex items-center justify-between px-1">
-                      <h1 className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
-                        KHATA
-                      </h1>
-                      <button
-                        type="button"
-                        onClick={() => navigateTo('transactions')}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer"
-                      >
-                        <BarChart3 className="w-3.5 h-3.5" />
-                        View Dashboard
-                      </button>
-                    </div>
+                    <h1 className="text-xs font-semibold tracking-wider text-slate-500 uppercase px-1">
+                      KHATA
+                    </h1>
 
                     <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-4 sm:p-5">
                       <div className="grid grid-cols-3 gap-3 sm:gap-4">
@@ -546,6 +574,85 @@ export default function App() {
                         <ChevronRight className="w-5 h-5 text-[#D9381E] shrink-0" />
                       </button>
                     </div>
+                  </section>
+
+                  {/* SHORTCUTS */}
+                  <section className="space-y-2.5">
+                    <h2 className="text-xs font-semibold tracking-wider text-slate-500 uppercase px-1">
+                      SHORTCUTS
+                    </h2>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => openCreateBillFromHome('PURCHASE_BILL')}
+                        className="w-full p-4 rounded-3xl bg-[#FFF6F2] border border-[#FCE6DC] hover:border-[#EE5A24] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="w-12 h-12 rounded-2xl bg-white border border-orange-200 flex items-center justify-center shrink-0">
+                            <ShoppingBag className="w-6 h-6 text-[#D9381E]" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900">CREATE NEW PURCHASE BILL</p>
+                            <p className="text-xs text-slate-600 truncate">
+                              Record weight, Mann rate, mill & vehicle details
+                            </p>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-[#D9381E] shrink-0" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => openCreateBillFromHome('BILL')}
+                        className="w-full p-4 rounded-3xl bg-[#FFF6F2] border border-[#FCE6DC] hover:border-[#EE5A24] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="w-12 h-12 rounded-2xl bg-white border border-orange-200 flex items-center justify-center shrink-0">
+                            <FilePlus2 className="w-6 h-6 text-[#D9381E]" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900">CREATE NEW SALE BILL</p>
+                            <p className="text-xs text-slate-600 truncate">
+                              Generate customer bill with Urdu PDF & balance sync
+                            </p>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-[#D9381E] shrink-0" />
+                      </button>
+                    </div>
+                  </section>
+
+                  {/* CASHBOOK (Directly Accessible on Home Page) */}
+                  <section className="space-y-2.5">
+                    <div className="flex items-center justify-between px-1">
+                      <h2 className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
+                        CASHBOOK
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('cashbook')}
+                        className="text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer"
+                      >
+                        Open Full Cashbook
+                      </button>
+                    </div>
+                    <CashbookView
+                      embedded
+                      profile={profile}
+                      entries={dashData?.cashbook ?? []}
+                      accounts={dashData?.accounts ?? []}
+                      onOpenFullCashbook={() => navigateTo('cashbook')}
+                      onBackHome={() => navigateTo('home')}
+                      onAddEntry={async (payload) => {
+                        await apiPost('/api/cashbook', payload);
+                      }}
+                      onUpdateEntry={async (id, payload) => {
+                        await apiPut(`/api/cashbook/${id}`, payload);
+                      }}
+                      onDeleteEntry={async (id) => {
+                        await apiDelete(`/api/cashbook/${id}`);
+                      }}
+                    />
                   </section>
                 </div>
               )}
@@ -648,6 +755,8 @@ export default function App() {
                   stockItems={dashData?.stock ?? []}
                   initialEditBillId={billEditId}
                   onClearInitialEdit={() => setBillEditId(null)}
+                  initialCreateBillType={billCreateType}
+                  onClearInitialCreate={() => setBillCreateType(null)}
                   onBackHome={() => navigateTo('home')}
                   onOpenStockBook={() => navigateTo('stock')}
                   onCreateBill={async (payload) => {

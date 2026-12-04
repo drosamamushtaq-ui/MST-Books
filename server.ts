@@ -1,19 +1,28 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { AccountingSystem } from './src/server/accountingCore.ts';
 import { AccountingAgent } from './src/server/aiAgent.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
+const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
+const APP_ROOT = fs.existsSync(path.join(process.cwd(), 'package.json')) ? process.cwd() : SERVER_DIR;
 
 async function startServer() {
-  const ledger = new AccountingSystem(path.join(process.cwd(), 'accounting.db'));
+  const ledger = new AccountingSystem(path.join(APP_ROOT, 'accounting.db'));
   await ledger.init();
   const agent = new AccountingAgent(ledger);
 
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({ limit: '10mb' }));
+
+  app.get(['/health', '/_ah/health'], (_req, res) => {
+    res.status(200).json({ ok: true });
+  });
 
   app.get('/api/dashboard', (_req, res) => {
     try {
@@ -378,24 +387,44 @@ async function startServer() {
     }
   });
 
-  const distPath = path.join(process.cwd(), 'dist');
+  const distPath = path.join(APP_ROOT, 'dist');
   const hasBuiltDist = fs.existsSync(path.join(distPath, 'index.html'));
+  const isTsxRuntime = process.execArgv.some((arg) => arg.includes('tsx'));
+  const isDevMode =
+    process.env.NODE_ENV === 'development' ||
+    process.env.npm_lifecycle_event === 'dev' ||
+    isTsxRuntime;
+  const shouldServeStatic =
+    hasBuiltDist && (!isDevMode || process.env.NODE_ENV === 'production');
 
-  if (process.env.NODE_ENV === 'production' && hasBuiltDist) {
+  if (shouldServeStatic) {
     app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ ok: false, error: 'API endpoint not found' });
+        return;
+      }
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
+    const disableHmr =
+      process.env.DISABLE_HMR === 'true' || Boolean(process.env.K_SERVICE);
+    if (disableHmr && !process.env.DISABLE_HMR) {
+      process.env.DISABLE_HMR = 'true';
+    }
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        ws: { server: httpServer },
+        hmr: disableHmr ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`LedgerVoice Khata server listening on http://localhost:${PORT}`);
   });
 }

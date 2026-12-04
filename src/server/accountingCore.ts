@@ -1,5 +1,7 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import initSqlJs, { type Database, type SqlValue } from 'sql.js';
 import type {
   AccountBalance,
@@ -39,23 +41,59 @@ export class AccountingSystem {
   private db!: Database;
   private dbPath: string;
   private initialized = false;
+  private persistenceDisabled = false;
 
   constructor(dbPath = path.join(process.cwd(), 'accounting.db')) {
     this.dbPath = dbPath;
   }
 
+  private isPathWritable(targetPath: string): boolean {
+    try {
+      if (fs.existsSync(targetPath)) {
+        fs.accessSync(targetPath, fs.constants.W_OK);
+        return true;
+      }
+      const dir = path.dirname(targetPath);
+      if (fs.existsSync(dir)) {
+        fs.accessSync(dir, fs.constants.W_OK);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
   async init(): Promise<void> {
     if (this.initialized) return;
 
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const projectRoot = path.resolve(currentDir, '..', '..');
+
     const SQL = await initSqlJs({
-      locateFile: (file: string) =>
-        path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', file),
+      locateFile: (file: string) => {
+        const candidates = [
+          path.join(process.cwd(), 'node_modules', 'sql.js', 'dist', file),
+          path.join(projectRoot, 'node_modules', 'sql.js', 'dist', file),
+        ];
+        return candidates.find((p) => fs.existsSync(p)) ?? candidates[0];
+      },
       useOldExtensionFunctions: false,
     });
 
-    if (fs.existsSync(this.dbPath)) {
-      const buffer = fs.readFileSync(this.dbPath);
-      this.db = new SQL.Database(buffer);
+    const tmpDbPath = path.join(os.tmpdir(), path.basename(this.dbPath) || 'accounting.db');
+    let sourceDbPath = this.dbPath;
+
+    if (!this.isPathWritable(this.dbPath)) {
+      if (fs.existsSync(tmpDbPath)) {
+        sourceDbPath = tmpDbPath;
+      }
+      this.dbPath = tmpDbPath;
+    }
+
+    if (fs.existsSync(sourceDbPath)) {
+      const buffer = fs.readFileSync(sourceDbPath);
+      this.db = buffer.length > 0 ? new SQL.Database(buffer) : new SQL.Database();
     } else {
       this.db = new SQL.Database();
     }
@@ -69,12 +107,37 @@ export class AccountingSystem {
   }
 
   private persist(): void {
+    if (this.persistenceDisabled) return;
     const data = this.db.export();
-    const dir = path.dirname(this.dbPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+    const buffer = Buffer.from(data);
+
+    try {
+      const dir = path.dirname(this.dbPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(this.dbPath, buffer);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'EACCES' || code === 'EROFS' || code === 'EPERM') {
+        const fallbackPath = path.join(os.tmpdir(), path.basename(this.dbPath) || 'accounting.db');
+        if (this.dbPath !== fallbackPath) {
+          try {
+            fs.writeFileSync(fallbackPath, buffer);
+            this.dbPath = fallbackPath;
+            return;
+          } catch (fallbackErr) {
+            console.warn('Database persistence disabled (fallback failed):', fallbackErr);
+            this.persistenceDisabled = true;
+            return;
+          }
+        }
+        console.warn('Database persistence disabled (read-only filesystem):', err);
+        this.persistenceDisabled = true;
+        return;
+      }
+      throw err;
     }
-    fs.writeFileSync(this.dbPath, Buffer.from(data));
   }
 
   private queryAll<T extends Record<string, SqlValue>>(

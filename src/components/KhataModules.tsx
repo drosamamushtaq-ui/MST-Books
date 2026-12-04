@@ -32,6 +32,8 @@ interface CashbookViewProps {
   profile: BusinessProfile;
   entries: CashbookEntry[];
   accounts: AccountBalance[];
+  embedded?: boolean;
+  onOpenFullCashbook?: () => void;
   onBackHome: () => void;
   onAddEntry: (payload: {
     direction: 'IN' | 'OUT';
@@ -60,6 +62,8 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
   profile,
   entries,
   accounts,
+  embedded = false,
+  onOpenFullCashbook,
   onBackHome,
   onAddEntry,
   onUpdateEntry,
@@ -151,20 +155,31 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-20 lg:pb-6">
+    <div className={embedded ? 'space-y-3' : 'space-y-4 pb-20 lg:pb-6'}>
       <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs">
-        <div className="khata-gradient text-white px-4 pt-4 pb-12 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onBackHome}
-              className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <h2 className="text-xl font-bold font-display">Cashbook</h2>
+        <div
+          className={`khata-gradient text-white px-4 flex items-center justify-between gap-2 ${
+            embedded ? 'pt-3.5 pb-10' : 'pt-4 pb-12'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            {!embedded && (
+              <button
+                type="button"
+                onClick={onBackHome}
+                className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            )}
+            <div className="flex items-center gap-2 min-w-0">
+              {embedded && <Wallet className="w-5 h-5 shrink-0 text-white/95" />}
+              <h2 className={`${embedded ? 'text-base sm:text-lg' : 'text-xl'} font-bold font-display truncate`}>
+                Cashbook
+              </h2>
+            </div>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5 shrink-0">
             <div className="text-right">
               <p className="text-[11px] text-white/80">Ledger Cash (1000)</p>
               <p className="text-sm font-bold font-mono tabular-nums">{formatRs(cashBal, profile.currency)}</p>
@@ -177,11 +192,20 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
               <Download className="w-3.5 h-3.5" />
               PDF
             </button>
+            {embedded && onOpenFullCashbook && (
+              <button
+                type="button"
+                onClick={onOpenFullCashbook}
+                className="h-9 px-3 rounded-full bg-white/15 hover:bg-white/25 text-white font-semibold text-xs cursor-pointer shrink-0"
+              >
+                Full View
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="px-4 -mt-8 pb-4">
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 grid grid-cols-3 gap-2 text-center">
+        <div className="px-4 -mt-7 pb-3.5">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3 sm:p-3.5 grid grid-cols-3 gap-2 text-center">
             <div>
               <p className="text-[11px] text-slate-500">Cash In</p>
               <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#0E8A3E]">
@@ -208,20 +232,24 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
         <button
           type="button"
           onClick={() => openModal('OUT')}
-          className="h-12 rounded-full bg-[#C62828] hover:bg-[#A61E1E] text-white font-bold text-sm shadow-sm cursor-pointer"
+          className={`${embedded ? 'h-11' : 'h-12'} rounded-full bg-[#C62828] hover:bg-[#A61E1E] text-white font-bold text-sm shadow-sm cursor-pointer`}
         >
           − CASH OUT
         </button>
         <button
           type="button"
           onClick={() => openModal('IN')}
-          className="h-12 rounded-full bg-[#0E8A3E] hover:bg-[#0B7132] text-white font-bold text-sm shadow-sm cursor-pointer"
+          className={`${embedded ? 'h-11' : 'h-12'} rounded-full bg-[#0E8A3E] hover:bg-[#0B7132] text-white font-bold text-sm shadow-sm cursor-pointer`}
         >
           + CASH IN
         </button>
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+      <div
+        className={`bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 ${
+          embedded ? 'max-h-[360px] overflow-y-auto' : 'overflow-hidden'
+        }`}
+      >
         {entries.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">No cashbook entries yet.</div>
         ) : (
