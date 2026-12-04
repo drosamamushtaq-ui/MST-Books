@@ -430,6 +430,39 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* CASHBOOK (Top of Home Page) */}
+                  <section className="space-y-2.5">
+                    <div className="flex items-center justify-between px-1">
+                      <h1 className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
+                        CASHBOOK
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('cashbook')}
+                        className="text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer"
+                      >
+                        Open Full Cashbook
+                      </button>
+                    </div>
+                    <CashbookView
+                      embedded
+                      profile={profile}
+                      entries={dashData?.cashbook ?? []}
+                      accounts={dashData?.accounts ?? []}
+                      onOpenFullCashbook={() => navigateTo('cashbook')}
+                      onBackHome={() => navigateTo('home')}
+                      onAddEntry={async (payload) => {
+                        await apiPost('/api/cashbook', payload);
+                      }}
+                      onUpdateEntry={async (id, payload) => {
+                        await apiPut(`/api/cashbook/${id}`, payload);
+                      }}
+                      onDeleteEntry={async (id) => {
+                        await apiDelete(`/api/cashbook/${id}`);
+                      }}
+                    />
+                  </section>
+
                   {/* Quick Financial Strip */}
                   <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <button
@@ -501,9 +534,9 @@ export default function App() {
 
                   {/* KHATA Section */}
                   <section className="space-y-2.5">
-                    <h1 className="text-xs font-semibold tracking-wider text-slate-500 uppercase px-1">
+                    <h2 className="text-xs font-semibold tracking-wider text-slate-500 uppercase px-1">
                       KHATA
-                    </h1>
+                    </h2>
 
                     <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-4 sm:p-5">
                       <div className="grid grid-cols-3 gap-3 sm:gap-4">
@@ -620,39 +653,6 @@ export default function App() {
                         <ChevronRight className="w-5 h-5 text-[#D9381E] shrink-0" />
                       </button>
                     </div>
-                  </section>
-
-                  {/* CASHBOOK (Directly Accessible on Home Page) */}
-                  <section className="space-y-2.5">
-                    <div className="flex items-center justify-between px-1">
-                      <h2 className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
-                        CASHBOOK
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => navigateTo('cashbook')}
-                        className="text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer"
-                      >
-                        Open Full Cashbook
-                      </button>
-                    </div>
-                    <CashbookView
-                      embedded
-                      profile={profile}
-                      entries={dashData?.cashbook ?? []}
-                      accounts={dashData?.accounts ?? []}
-                      onOpenFullCashbook={() => navigateTo('cashbook')}
-                      onBackHome={() => navigateTo('home')}
-                      onAddEntry={async (payload) => {
-                        await apiPost('/api/cashbook', payload);
-                      }}
-                      onUpdateEntry={async (id, payload) => {
-                        await apiPut(`/api/cashbook/${id}`, payload);
-                      }}
-                      onDeleteEntry={async (id) => {
-                        await apiDelete(`/api/cashbook/${id}`);
-                      }}
-                    />
                   </section>
                 </div>
               )}
