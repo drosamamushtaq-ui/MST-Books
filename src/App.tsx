@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   BarChart3,
@@ -20,7 +20,7 @@ import { AllTransactionsView } from './components/AllTransactionsView.tsx';
 import { BillBookViews } from './components/BillBookViews.tsx';
 import { CalculatorEntryScreen } from './components/CalculatorEntryScreen.tsx';
 import { ChoiceBottomSheet } from './components/ChoiceBottomSheet.tsx';
-import { FinancialViews, type ReportTab } from './components/FinancialViews.tsx';
+import { FinancialViews } from './components/FinancialViews.tsx';
 import { NewEntryView } from './components/NewEntryView.tsx';
 import {
   BusinessProfileModal,
@@ -39,7 +39,11 @@ import type {
   PartySummary,
   PartyType,
 } from './types/accounting.ts';
-import { formatRs } from './utils/format.ts';
+import { formatMonthLabel, formatRs } from './utils/format.ts';
+import {
+  loadPreviewBackup,
+  syncPreviewBackupFromServer,
+} from './utils/previewPersistence.ts';
 
 type ScreenView =
   | 'home'
@@ -54,12 +58,12 @@ type ScreenView =
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenView>('home');
-  const [reportTab, setReportTab] = useState<ReportTab>('pl');
   const [dashData, setDashData] = useState<DashboardData | null>(null);
   const [loadingDash, setLoadingDash] = useState(true);
 
   const [selectedPartyId, setSelectedPartyId] = useState<number | null>(null);
   const [billEditId, setBillEditId] = useState<number | null>(null);
+  const [billViewId, setBillViewId] = useState<number | null>(null);
   const [billCreateType, setBillCreateType] = useState<'BILL' | 'PURCHASE_BILL' | null>(null);
 
   // Choice Sheet -> Calculator Flow
@@ -91,11 +95,47 @@ export default function App() {
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
 
+  const initialSyncDoneRef = useRef(false);
+
   const refreshDashboard = useCallback(async () => {
     try {
       const res = await fetch('/api/dashboard');
       if (!res.ok) throw new Error('Failed to load Khata dashboard.');
-      const data = (await res.json()) as DashboardData;
+      let data = (await res.json()) as DashboardData;
+
+      if (!initialSyncDoneRef.current) {
+        initialSyncDoneRef.current = true;
+        const localBackup = await loadPreviewBackup();
+        const serverMeta = data.sync_meta ?? { revision: 0, last_modified_at: 0 };
+
+        if (
+          localBackup &&
+          (serverMeta.revision === 0 ||
+            localBackup.last_modified_at > serverMeta.last_modified_at)
+        ) {
+          try {
+            const restoreRes = await fetch('/api/state/restore', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ db_base64: localBackup.db_base64 }),
+            });
+            if (restoreRes.ok) {
+              const refreshedRes = await fetch('/api/dashboard');
+              if (refreshedRes.ok) {
+                data = (await refreshedRes.json()) as DashboardData;
+              }
+            }
+          } catch {
+            // Fall back to server data if restore request fails
+          }
+        } else if (
+          serverMeta.revision > 0 &&
+          (!localBackup || serverMeta.last_modified_at > localBackup.last_modified_at)
+        ) {
+          void syncPreviewBackupFromServer();
+        }
+      }
+
       setDashData(data);
       setLoadError(null);
     } catch (err) {
@@ -186,6 +226,7 @@ export default function App() {
         ]);
         speak(data.reply);
         await refreshDashboard();
+        await syncPreviewBackupFromServer();
       }
     } catch (err) {
       setTurns((prev) => [
@@ -214,6 +255,7 @@ export default function App() {
       throw new Error(data.error || 'Request failed.');
     }
     await refreshDashboard();
+    await syncPreviewBackupFromServer();
     return data as T;
   };
 
@@ -228,6 +270,7 @@ export default function App() {
       throw new Error(data.error || 'Update failed.');
     }
     await refreshDashboard();
+    await syncPreviewBackupFromServer();
     return data as T;
   };
 
@@ -238,6 +281,7 @@ export default function App() {
       throw new Error(data.error || 'Delete failed.');
     }
     await refreshDashboard();
+    await syncPreviewBackupFromServer();
     return data as T;
   };
 
@@ -275,6 +319,7 @@ export default function App() {
     }
     if (target !== 'bills') {
       setBillEditId(null);
+      setBillViewId(null);
       setBillCreateType(null);
     }
     setScreen(target);
@@ -282,12 +327,14 @@ export default function App() {
 
   const openEditBillFromAnywhere = (billId: number) => {
     setBillCreateType(null);
+    setBillViewId(null);
     setBillEditId(billId);
     setScreen('bills');
   };
 
   const openCreateBillFromHome = (type: 'BILL' | 'PURCHASE_BILL') => {
     setBillEditId(null);
+    setBillViewId(null);
     setBillCreateType(type);
     setScreen('bills');
   };
@@ -315,7 +362,7 @@ export default function App() {
     { id: 'cashbook', label: 'Cashbook', icon: Wallet },
     { id: 'stock', label: 'Stock Book', icon: Package },
     { id: 'transactions', label: 'All Transactions', icon: LayoutGrid },
-    { id: 'reports', label: 'Financial Reports', icon: BarChart3 },
+    { id: 'reports', label: 'Profit & Loss', icon: BarChart3 },
   ];
 
   const summary = dashData?.reports.summary;
@@ -448,7 +495,7 @@ export default function App() {
                       embedded
                       profile={profile}
                       entries={dashData?.cashbook ?? []}
-                      accounts={dashData?.accounts ?? []}
+                      cashInHand={summary?.cash ?? 0}
                       onOpenFullCashbook={() => navigateTo('cashbook')}
                       onBackHome={() => navigateTo('home')}
                       onAddEntry={async (payload) => {
@@ -500,7 +547,9 @@ export default function App() {
                       onClick={() => navigateTo('bills')}
                       className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
                     >
-                      <p className="text-xs text-slate-500">Total Sale</p>
+                      <p className="text-xs text-slate-500">
+                        Total Sale ({formatMonthLabel(dashData?.reports.income_statement.month || new Date().toISOString().slice(0, 7))})
+                      </p>
                       <p className="text-lg font-bold font-mono tabular-nums text-[#0E8A3E] mt-1">
                         {formatRs(dashData?.reports.income_statement.total_sales ?? 0, profile.currency)}
                       </p>
@@ -510,7 +559,9 @@ export default function App() {
                       onClick={() => navigateTo('bills')}
                       className="bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
                     >
-                      <p className="text-xs text-slate-500">Total Purchase</p>
+                      <p className="text-xs text-slate-500">
+                        Total Purchase ({formatMonthLabel(dashData?.reports.income_statement.month || new Date().toISOString().slice(0, 7))})
+                      </p>
                       <p className="text-lg font-bold font-mono tabular-nums text-[#C62828] mt-1">
                         {formatRs(dashData?.reports.income_statement.total_purchases ?? 0, profile.currency)}
                       </p>
@@ -587,10 +638,7 @@ export default function App() {
 
                       <button
                         type="button"
-                        onClick={() => {
-                          setReportTab('pl');
-                          navigateTo('reports');
-                        }}
+                        onClick={() => navigateTo('reports')}
                         className="w-full p-4 rounded-3xl bg-[#FFF6F2] border border-[#FCE6DC] hover:border-[#EE5A24] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
@@ -598,9 +646,9 @@ export default function App() {
                             <BarChart3 className="w-6 h-6 text-[#D9381E]" />
                           </div>
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-slate-900">FINANCIAL REPORTS & P&L</p>
+                            <p className="text-sm font-bold text-slate-900">PROFIT &amp; LOSS REPORT</p>
                             <p className="text-xs text-slate-600 truncate">
-                              View Income Statement, Balance Sheet & Trial Balance
+                              Income Statement &amp; Party Expense Breakdown
                             </p>
                           </div>
                         </div>
@@ -683,6 +731,12 @@ export default function App() {
                   onUpdateParty={async (id, payload) => {
                     await apiPut(`/api/parties/${id}`, payload);
                   }}
+                  onDeleteParty={async (id) => {
+                    await apiDelete(`/api/parties/${id}`);
+                    if (selectedPartyId === id) {
+                      setSelectedPartyId(null);
+                    }
+                  }}
                   onUpdateTransaction={async (txId, payload) => {
                     await apiPut(`/api/party-transactions/${txId}`, payload);
                   }}
@@ -755,6 +809,8 @@ export default function App() {
                   stockItems={dashData?.stock ?? []}
                   initialEditBillId={billEditId}
                   onClearInitialEdit={() => setBillEditId(null)}
+                  initialViewBillId={billViewId}
+                  onClearInitialView={() => setBillViewId(null)}
                   initialCreateBillType={billCreateType}
                   onClearInitialCreate={() => setBillCreateType(null)}
                   onBackHome={() => navigateTo('home')}
@@ -784,7 +840,7 @@ export default function App() {
                 <CashbookView
                   profile={profile}
                   entries={dashData?.cashbook ?? []}
-                  accounts={dashData?.accounts ?? []}
+                  cashInHand={summary?.cash ?? 0}
                   onBackHome={() => navigateTo('home')}
                   onAddEntry={async (payload) => {
                     await apiPost('/api/cashbook', payload);
@@ -803,12 +859,13 @@ export default function App() {
                 <StockBookView
                   profile={profile}
                   items={dashData?.stock ?? []}
+                  bills={dashData?.bills ?? []}
                   onBackHome={() => navigateTo('home')}
                   onCreateItem={async (payload) => {
                     await apiPost('/api/stock', payload);
                   }}
-                  onAdjustStock={async (id, delta, memo) => {
-                    await apiPost(`/api/stock/${id}/adjust`, { delta, memo });
+                  onDeleteItem={async (id) => {
+                    await apiDelete(`/api/stock/${id}`);
                   }}
                 />
               )}
@@ -819,10 +876,7 @@ export default function App() {
                   profile={profile}
                   transactions={dashData?.all_transactions ?? []}
                   onBack={() => navigateTo('home')}
-                  onOpenProfitLoss={() => {
-                    setReportTab('pl');
-                    navigateTo('reports');
-                  }}
+                  onOpenProfitLoss={() => navigateTo('reports')}
                   onSelectParty={(pid) => {
                     setSelectedPartyId(pid);
                     setScreen('party');
@@ -846,20 +900,12 @@ export default function App() {
                 />
               )}
 
-              {/* FINANCIAL REPORTS */}
+              {/* PROFIT & LOSS REPORT */}
               {screen === 'reports' && (
                 <FinancialViews
-                  activeTab={reportTab}
-                  onTabChange={setReportTab}
                   data={dashData}
                   loading={loadingDash}
                   onBack={() => navigateTo('home')}
-                  onReverseEntry={async (entryId) => {
-                    await apiPost(`/api/entries/${entryId}/reverse`, {});
-                  }}
-                  onDeleteEntry={async (entryId) => {
-                    await apiDelete(`/api/entries/${entryId}`);
-                  }}
                 />
               )}
             </motion.div>

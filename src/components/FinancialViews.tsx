@@ -1,70 +1,53 @@
-import React, { useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  CheckCircle2,
-  Download,
-  RotateCcw,
-  Search,
-  Trash2,
-} from 'lucide-react';
-import type { DashboardData } from '../types/accounting.ts';
-import { formatMoney, formatRs } from '../utils/format.ts';
-import {
-  downloadBalanceSheetPdf,
-  downloadGeneralLedgerPdf,
-  downloadIncomeStatementPdf,
-  downloadTrialBalancePdf,
-} from '../utils/pdfReports.ts';
-
-export type ReportTab = 'pl' | 'bs' | 'tb' | 'ledger';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, Calendar, Download } from 'lucide-react';
+import type { DashboardData, FinancialReports } from '../types/accounting.ts';
+import { formatMonthLabel, formatRs } from '../utils/format.ts';
+import { downloadIncomeStatementPdf } from '../utils/pdfReports.ts';
 
 interface FinancialViewsProps {
-  activeTab: ReportTab;
-  onTabChange: (tab: ReportTab) => void;
   data: DashboardData | null;
   loading: boolean;
   onBack: () => void;
-  onReverseEntry: (entryId: number) => Promise<void>;
-  onDeleteEntry: (entryId: number) => Promise<void>;
 }
 
-const REPORT_TABS: Array<{ id: ReportTab; label: string }> = [
-  { id: 'pl', label: 'Profit & Loss' },
-  { id: 'bs', label: 'Balance Sheet' },
-  { id: 'tb', label: 'Trial Balance' },
-  { id: 'ledger', label: 'General Ledger' },
-];
-
 export const FinancialViews: React.FC<FinancialViewsProps> = ({
-  activeTab,
-  onTabChange,
   data,
   loading,
   onBack,
-  onReverseEntry,
-  onDeleteEntry,
 }) => {
-  const [ledgerSearch, setLedgerSearch] = useState('');
-  const [confirmReverseId, setConfirmReverseId] = useState<number | null>(null);
-  const [reversingId, setReversingId] = useState<number | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const defaultMonth =
+    data?.reports.income_statement.month || new Date().toISOString().slice(0, 7);
+  const [selectedMonth, setSelectedMonth] = useState<string>(defaultMonth);
+  const [monthlyReport, setMonthlyReport] = useState<FinancialReports['income_statement'] | null>(
+    null,
+  );
+  const [loadingMonth, setLoadingMonth] = useState(false);
 
-  const filteredEntries = useMemo(() => {
-    if (!data) return [];
-    const q = ledgerSearch.trim().toLowerCase();
-    if (!q) return data.entries;
-    return data.entries.filter(
-      (e) =>
-        e.description.toLowerCase().includes(q) ||
-        e.reference.toLowerCase().includes(q) ||
-        String(e.id).includes(q) ||
-        e.lines.some(
-          (l) => l.code.toLowerCase().includes(q) || l.name.toLowerCase().includes(q),
-        ),
-    );
-  }, [data, ledgerSearch]);
+  useEffect(() => {
+    if (!data) return;
+    if (selectedMonth === data.reports.income_statement.month) {
+      setMonthlyReport(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingMonth(true);
+    fetch(`/api/reports/monthly?month=${encodeURIComponent(selectedMonth)}`)
+      .then((res) => res.json())
+      .then((json: { ok?: boolean; reports?: FinancialReports }) => {
+        if (!cancelled && json.ok && json.reports) {
+          setMonthlyReport(json.reports.income_statement);
+        }
+      })
+      .catch(() => {
+        // ignore network error and keep previous view
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingMonth(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedMonth, data]);
 
   if (loading && !data) {
     return (
@@ -85,34 +68,20 @@ export const FinancialViews: React.FC<FinancialViewsProps> = ({
   }
 
   const currency = data.profile.currency || 'Rs';
-  const summary = data.reports.summary;
-
-  const handleConfirmReverse = async (id: number) => {
-    setReversingId(id);
-    try {
-      await onReverseEntry(id);
-      setConfirmReverseId(null);
-    } finally {
-      setReversingId(null);
-    }
-  };
-
-  const handleConfirmDelete = async (id: number) => {
-    setDeletingId(id);
-    try {
-      await onDeleteEntry(id);
-      setConfirmDeleteId(null);
-    } finally {
-      setDeletingId(null);
-    }
-  };
+  const pl = monthlyReport ?? data.reports.income_statement;
+  const activeMonth = pl.month || selectedMonth;
+  const isProfit = pl.net_income >= 0;
+  const grossProfit = pl.gross_profit ?? pl.total_sales - pl.total_purchases;
+  const partyExpenses = pl.party_expenses ?? [];
+  const totalPartyExpenses = pl.total_party_expenses ?? 0;
+  const history = pl.monthly_history ?? data.reports.income_statement.monthly_history ?? [];
 
   return (
     <div className="space-y-4 pb-20 lg:pb-6">
-      {/* DigiKhata Gradient Header with Tabs */}
+      {/* DigiKhata Gradient Header */}
       <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs">
         <div className="khata-gradient text-white px-4 pt-4 pb-12">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -122,533 +91,241 @@ export const FinancialViews: React.FC<FinancialViewsProps> = ({
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
-              <h2 className="text-xl font-bold font-display">Financial Reports</h2>
+              <div>
+                <h2 className="text-xl font-bold font-display">Monthly Profit &amp; Loss</h2>
+                <p className="text-[11px] text-white/85">
+                  Sales &amp; purchases start from 0 each month
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="mt-4 flex items-center gap-5 overflow-x-auto text-sm font-medium">
-            {REPORT_TABS.map((t) => {
-              const active = activeTab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => onTabChange(t.id)}
-                  className={`pb-2 whitespace-nowrap shrink-0 border-b-3 transition-colors cursor-pointer ${
-                    active
-                      ? 'border-[#FDB913] text-white font-semibold'
-                      : 'border-transparent text-white/80 hover:text-white'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
+            <label className="h-9 px-3 rounded-full bg-white text-[#D9381E] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer shadow-2xs">
+              <Calendar className="w-3.5 h-3.5 shrink-0" />
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => {
+                  if (e.target.value) setSelectedMonth(e.target.value);
+                }}
+                aria-label="Select month"
+                className="bg-transparent font-mono font-bold text-xs text-[#D9381E] focus:outline-none cursor-pointer"
+              />
+            </label>
           </div>
         </div>
 
-        {/* 4-Metric Financial KPI Summary Strip */}
+        {/* 4-Metric Monthly Profit & Loss KPI Summary Strip */}
         <div className="px-4 -mt-8 pb-4">
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <p className="text-[11px] text-slate-500">Cash in Hand (1000)</p>
-              <p className="text-base sm:text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                {formatRs(summary.cash, currency)}
+              <p className="text-[11px] text-slate-500">
+                Month Sales ({formatMonthLabel(activeMonth)})
+              </p>
+              <p className="text-base sm:text-lg font-bold font-mono tabular-nums text-[#0E8A3E] mt-0.5">
+                {formatRs(pl.total_sales ?? pl.total_revenue, currency)}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-slate-500">Total Assets</p>
-              <p className="text-base sm:text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                {formatRs(summary.total_assets, currency)}
+              <p className="text-[11px] text-slate-500">
+                Month Purchases ({formatMonthLabel(activeMonth)})
+              </p>
+              <p className="text-base sm:text-lg font-bold font-mono tabular-nums text-[#C62828] mt-0.5">
+                {formatRs(pl.total_purchases ?? 0, currency)}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-slate-500">Total Liabilities</p>
+              <p className="text-[11px] text-slate-500">Month Party Expenses</p>
               <p className="text-base sm:text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                {formatRs(summary.total_liabilities, currency)}
+                {formatRs(totalPartyExpenses, currency)}
               </p>
             </div>
             <div>
-              <p className="text-[11px] text-slate-500">Net Profit / Loss</p>
+              <p className="text-[11px] text-slate-500">Monthly Net Profit / Loss</p>
               <p
                 className={`text-base sm:text-lg font-bold font-mono tabular-nums mt-0.5 ${
-                  summary.net_income >= 0 ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                  isProfit ? 'text-[#0E8A3E]' : 'text-[#C62828]'
                 }`}
               >
-                {summary.net_income < 0 ? '-' : ''}
-                {formatRs(summary.net_income, currency)}
+                {pl.net_income < 0 ? '-' : ''}
+                {formatRs(pl.net_income, currency)}
               </p>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Profit & Loss */}
-      {activeTab === 'pl' && (() => {
-        const pl = data.reports.income_statement;
-        const isProfit = pl.net_income >= 0;
-        const grossProfit = pl.gross_profit ?? (pl.total_sales - pl.total_purchases);
-        const partyExpenses = pl.party_expenses ?? [];
-        const totalPartyExpenses = pl.total_party_expenses ?? 0;
-        return (
-          <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Income Statement (Profit & Loss)</h3>
-                <p className="text-xs text-slate-500">
-                  Net Profit = Total Sales − Total Purchases − Expense Category from Party
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => downloadIncomeStatementPdf(data.profile, pl)}
-                className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white khata-gradient hover:brightness-95 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download PDF
-              </button>
-            </div>
-
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
-                  <th className="py-2.5 px-4">Line Item</th>
-                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                <tr className="bg-slate-50/50">
-                  <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">
-                    Sales & Purchases Summary
-                  </td>
-                </tr>
-                <tr className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-4 text-[13px] font-medium text-slate-800">
-                    Total Sales (Sale Bills)
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] font-semibold text-[#0E8A3E]">
-                    {formatRs(pl.total_sales ?? pl.total_revenue, currency)}
-                  </td>
-                </tr>
-                <tr className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-4 text-[13px] font-medium text-slate-800">
-                    Less: Total Purchases (Purchase Bills)
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] font-semibold text-[#C62828]">
-                    - {formatRs(pl.total_purchases ?? 0, currency)}
-                  </td>
-                </tr>
-                <tr className="bg-slate-50/80 font-semibold border-t border-slate-200">
-                  <td className="py-2.5 px-4 text-[13px] text-slate-900">
-                    Gross Profit (Sales − Purchases)
-                  </td>
-                  <td
-                    className={`py-2.5 px-4 text-right font-mono tabular-nums text-[13px] ${
-                      grossProfit >= 0 ? 'text-[#0E8A3E]' : 'text-[#C62828]'
-                    }`}
-                  >
-                    {grossProfit < 0 ? '-' : ''}
-                    {formatRs(grossProfit, currency)}
-                  </td>
-                </tr>
-
-                <tr className="bg-slate-50/50">
-                  <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">
-                    Expense Category from Party
-                  </td>
-                </tr>
-                {partyExpenses.length === 0 ? (
-                  <tr>
-                    <td className="py-2.5 px-4 text-xs text-slate-400">
-                      No expense party entries recorded
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono text-xs text-slate-400">0</td>
-                  </tr>
-                ) : (
-                  partyExpenses.map((e) => (
-                    <tr key={e.name} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-4 text-[13px] text-slate-800">{e.name}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                        {e.amount < 0 ? '-' : ''}
-                        {formatRs(e.amount, currency)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-                <tr className="bg-slate-50/80 font-semibold border-t border-slate-200">
-                  <td className="py-2.5 px-4 text-[13px] text-slate-900">
-                    Less: Total Party Expenses
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-[#C62828]">
-                    - {formatRs(totalPartyExpenses, currency)}
-                  </td>
-                </tr>
-
-                <tr className="bg-slate-100/80 border-t-2 border-slate-300">
-                  <td className="py-3 px-4 font-bold text-slate-900">
-                    Net Profit / Loss{' '}
-                    <span className="text-xs font-normal text-slate-500">
-                      · {isProfit ? 'Net Profit' : 'Net Loss'} (Sales − Purchases − Party Expenses)
-                    </span>
-                  </td>
-                  <td
-                    className={`py-3 px-4 text-right font-mono tabular-nums font-bold ${
-                      isProfit ? 'text-[#0E8A3E]' : 'text-[#C62828]'
-                    }`}
-                  >
-                    {pl.net_income < 0 ? '-' : ''}
-                    {formatRs(pl.net_income, currency)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </section>
-        );
-      })()}
-
-      {/* Balance Sheet */}
-      {activeTab === 'bs' && (() => {
-        const bs = data.reports.balance_sheet;
-        const isBalanced = Math.abs(bs.total_assets - bs.total_liabilities_and_equity) < 0.01;
-        return (
-          <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Balance Sheet</h3>
-                <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
-                  {isBalanced ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#0E8A3E]" />
-                      <span className="text-[#0E8A3E] font-medium">
-                        Accounting Equation Verified (Assets = Liabilities + Equity)
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertTriangle className="w-3.5 h-3.5 text-[#C62828]" />
-                      <span className="text-[#C62828] font-medium">Out of Balance</span>
-                    </>
-                  )}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => downloadBalanceSheetPdf(data.profile, bs)}
-                className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white khata-gradient hover:brightness-95 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download PDF
-              </button>
-            </div>
-
-            <table className="w-full border-collapse text-left">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
-                  <th className="py-2.5 px-4">Account</th>
-                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                <tr className="bg-slate-50/50">
-                  <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">Assets</td>
-                </tr>
-                {bs.assets.map((a) => (
-                  <tr key={a.name} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-4 text-[13px] text-slate-800">{a.name}</td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                      {formatRs(a.amount, currency)}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="bg-slate-100/80 font-semibold border-t border-slate-200">
-                  <td className="py-2.5 px-4 text-[13px] text-slate-900">Total Assets</td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                    {formatRs(bs.total_assets, currency)}
-                  </td>
-                </tr>
-
-                <tr className="bg-slate-50/50">
-                  <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">Liabilities</td>
-                </tr>
-                {bs.liabilities.length === 0 ? (
-                  <tr>
-                    <td className="py-2.5 px-4 text-xs text-slate-400">No liability balances</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-xs text-slate-400">0.00</td>
-                  </tr>
-                ) : (
-                  bs.liabilities.map((l) => (
-                    <tr key={l.name} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-4 text-[13px] text-slate-800">{l.name}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                        {formatRs(l.amount, currency)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-                <tr className="bg-slate-50/80 font-semibold border-t border-slate-200">
-                  <td className="py-2.5 px-4 text-[13px] text-slate-900">Total Liabilities</td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                    {formatRs(bs.total_liabilities, currency)}
-                  </td>
-                </tr>
-
-                <tr className="bg-slate-50/50">
-                  <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">Owner's Equity</td>
-                </tr>
-                {bs.equities.map((eq) => (
-                  <tr key={eq.name} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-4 text-[13px] text-slate-800">{eq.name}</td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                      {formatRs(eq.amount, currency)}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="hover:bg-slate-50/70">
-                  <td className="py-2.5 px-4 text-[13px] text-slate-800">Current Period Net Income</td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                    {formatRs(bs.current_net_income, currency)}
-                  </td>
-                </tr>
-                <tr className="bg-slate-100/80 font-bold border-t-2 border-slate-300">
-                  <td className="py-3 px-4 text-slate-900">Total Liabilities & Equity</td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
-                    {formatRs(bs.total_liabilities_and_equity, currency)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </section>
-        );
-      })()}
-
-      {/* Trial Balance */}
-      {activeTab === 'tb' && (() => {
-        const tb = data.reports.trial_balance;
-        const tbBalanced = Math.abs(tb.total_debit - tb.total_credit) < 0.01;
-        return (
-          <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">Trial Balance</h3>
-                <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
-                  {tbBalanced ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#0E8A3E]" />
-                      <span className="text-[#0E8A3E] font-medium">Total Debits equal Total Credits</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertTriangle className="w-3.5 h-3.5 text-[#C62828]" />
-                      <span className="text-[#C62828] font-medium">Trial Balance Discrepancy</span>
-                    </>
-                  )}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => downloadTrialBalancePdf(data.profile, tb)}
-                className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white khata-gradient hover:brightness-95 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download PDF
-              </button>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
-                    <th className="py-2.5 px-4 whitespace-nowrap">Code</th>
-                    <th className="py-2.5 px-4">Account</th>
-                    <th className="py-2.5 px-4 text-right whitespace-nowrap">Debit</th>
-                    <th className="py-2.5 px-4 text-right whitespace-nowrap">Credit</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-sm">
-                  {tb.rows.map((r) => (
-                    <tr key={r.code} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-4 font-mono tabular-nums text-xs text-slate-600">{r.code}</td>
-                      <td className="py-2.5 px-4 text-[13px] font-medium text-slate-900">{r.name}</td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                        {r.debit > 0 ? formatMoney(r.debit) : ''}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                        {r.credit > 0 ? formatMoney(r.credit) : ''}
-                      </td>
-                    </tr>
-                  ))}
-                  <tr className="bg-slate-100/80 font-bold border-t-2 border-slate-300">
-                    <td colSpan={2} className="py-3 px-4 text-slate-900">Total</td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
-                      {formatRs(tb.total_debit, currency)}
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-900">
-                      {formatRs(tb.total_credit, currency)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-        );
-      })()}
-
-      {/* General Ledger */}
-      {activeTab === 'ledger' && (
-        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-bold text-slate-900">General Journal Ledger</h3>
-              <p className="text-xs text-slate-500">{filteredEntries.length} double-entry postings</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={ledgerSearch}
-                  onChange={(e) => setLedgerSearch(e.target.value)}
-                  placeholder="Search entries or accounts..."
-                  className="h-9 pl-8 pr-3 text-xs bg-slate-50 border border-slate-200 rounded-xl w-52"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => downloadGeneralLedgerPdf(data.profile, filteredEntries)}
-                className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white khata-gradient hover:brightness-95 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download PDF
-              </button>
-            </div>
+      {/* Income Statement (Monthly Profit & Loss) */}
+      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              Income Statement — {formatMonthLabel(activeMonth, 'long')}
+              {loadingMonth ? ' (Loading...)' : ''}
+            </h3>
+            <p className="text-xs text-slate-500">
+              Net Profit = Month Sales − Month Purchases − Month Expense Category from Party (no previous month carry-over)
+            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => downloadIncomeStatementPdf(data.profile, pl)}
+            className="h-9 px-3.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white khata-gradient hover:brightness-95 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Urdu PDF
+          </button>
+        </div>
 
+        <table className="w-full border-collapse text-left">
+          <thead>
+            <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
+              <th className="py-2.5 px-4">Line Item</th>
+              <th className="py-2.5 px-4 text-right whitespace-nowrap">Amount</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 text-sm">
+            <tr className="bg-slate-50/50">
+              <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">
+                Sales &amp; Purchases ({formatMonthLabel(activeMonth, 'long')})
+              </td>
+            </tr>
+            <tr className="hover:bg-slate-50/70">
+              <td className="py-2.5 px-4 text-[13px] font-medium text-slate-800">
+                Month Sales (Sale Bills)
+              </td>
+              <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] font-semibold text-[#0E8A3E]">
+                {formatRs(pl.total_sales ?? pl.total_revenue, currency)}
+              </td>
+            </tr>
+            <tr className="hover:bg-slate-50/70">
+              <td className="py-2.5 px-4 text-[13px] font-medium text-slate-800">
+                Less: Month Purchases (Purchase Bills)
+              </td>
+              <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] font-semibold text-[#C62828]">
+                - {formatRs(pl.total_purchases ?? 0, currency)}
+              </td>
+            </tr>
+            <tr className="bg-slate-50/80 font-semibold border-t border-slate-200">
+              <td className="py-2.5 px-4 text-[13px] text-slate-900">
+                Gross Profit (Sales − Purchases)
+              </td>
+              <td
+                className={`py-2.5 px-4 text-right font-mono tabular-nums text-[13px] ${
+                  grossProfit >= 0 ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                }`}
+              >
+                {grossProfit < 0 ? '-' : ''}
+                {formatRs(grossProfit, currency)}
+              </td>
+            </tr>
+
+            <tr className="bg-slate-50/50">
+              <td colSpan={2} className="py-2 px-4 text-xs font-semibold text-slate-600">
+                Expense Category from Party ({formatMonthLabel(activeMonth, 'long')})
+              </td>
+            </tr>
+            {partyExpenses.length === 0 ? (
+              <tr>
+                <td className="py-2.5 px-4 text-xs text-slate-400">
+                  No expense party entries recorded for {formatMonthLabel(activeMonth)}
+                </td>
+                <td className="py-2.5 px-4 text-right font-mono text-xs text-slate-400">0</td>
+              </tr>
+            ) : (
+              partyExpenses.map((e) => (
+                <tr key={e.name} className="hover:bg-slate-50/70">
+                  <td className="py-2.5 px-4 text-[13px] text-slate-800">{e.name}</td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
+                    {e.amount < 0 ? '-' : ''}
+                    {formatRs(e.amount, currency)}
+                  </td>
+                </tr>
+              ))
+            )}
+            <tr className="bg-slate-50/80 font-semibold border-t border-slate-200">
+              <td className="py-2.5 px-4 text-[13px] text-slate-900">
+                Less: Month Party Expenses
+              </td>
+              <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-[#C62828]">
+                - {formatRs(totalPartyExpenses, currency)}
+              </td>
+            </tr>
+
+            <tr className="bg-slate-100/80 border-t-2 border-slate-300">
+              <td className="py-3 px-4 font-bold text-slate-900">
+                Monthly Net Profit / Loss{' '}
+                <span className="text-xs font-normal text-slate-500">
+                  · {isProfit ? 'Net Profit' : 'Net Loss'} ({formatMonthLabel(activeMonth)})
+                </span>
+              </td>
+              <td
+                className={`py-3 px-4 text-right font-mono tabular-nums font-bold ${
+                  isProfit ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                }`}
+              >
+                {pl.net_income < 0 ? '-' : ''}
+                {formatRs(pl.net_income, currency)}
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      {/* Monthly Profit History (Each month independent, starting from 0) */}
+      {history.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+          <div className="p-4 border-b border-slate-200">
+            <h3 className="text-sm font-bold text-slate-900">Monthly Profit Summary</h3>
+            <p className="text-xs text-slate-500">
+              Each month starts sales and purchases from zero. Tap any month to inspect its breakdown.
+            </p>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs font-medium text-slate-500">
-                  <th className="py-2.5 px-4">Entry</th>
-                  <th className="py-2.5 px-4">Date</th>
-                  <th className="py-2.5 px-4">Description</th>
-                  <th className="py-2.5 px-4">Account</th>
-                  <th className="py-2.5 px-4 text-right">Debit</th>
-                  <th className="py-2.5 px-4 text-right">Credit</th>
-                  <th className="py-2.5 px-4 text-right">Audit</th>
+                  <th className="py-2.5 px-4">Month</th>
+                  <th className="py-2.5 px-4 text-right">Sales</th>
+                  <th className="py-2.5 px-4 text-right">Purchases</th>
+                  <th className="py-2.5 px-4 text-right">Expenses</th>
+                  <th className="py-2.5 px-4 text-right">Net Profit</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredEntries.map((entry) =>
-                  entry.lines.map((line, idx) => {
-                    const isFirst = idx === 0;
-                    const isReversalEntry = entry.reference.startsWith('REV-');
-                    const canReverse = isFirst && !entry.is_reversed && !isReversalEntry;
-                    const isLastLine = idx === entry.lines.length - 1;
-                    return (
-                      <tr key={`${entry.id}-${idx}`} className={isLastLine ? 'border-b border-slate-200' : ''}>
-                        <td className="py-2.5 px-4 font-mono text-xs text-slate-600 align-top">
-                          {isFirst ? `#${entry.id}` : ''}
-                        </td>
-                        <td className="py-2.5 px-4 font-mono text-xs text-slate-600 align-top whitespace-nowrap">
-                          {isFirst ? entry.date : ''}
-                        </td>
-                        <td className="py-2.5 px-4 align-top">
-                          {isFirst && (
-                            <div>
-                              <p className="text-[13px] font-medium text-slate-900">{entry.description}</p>
-                              {(entry.reference || entry.is_reversed) && (
-                                <p className="text-xs text-slate-500">
-                                  {entry.reference && <span className="font-mono">Ref: {entry.reference}</span>}
-                                  {entry.reference && entry.is_reversed && ' · '}
-                                  {entry.is_reversed && <span className="text-amber-700 font-medium">Reversed</span>}
-                                </p>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4 text-[13px] text-slate-700 whitespace-nowrap">
-                          <span className="font-mono text-xs text-slate-500 mr-2">{line.code}</span>
-                          {line.name}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                          {line.debit > 0 ? formatMoney(line.debit) : ''}
-                        </td>
-                        <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[13px] text-slate-900">
-                          {line.credit > 0 ? formatMoney(line.credit) : ''}
-                        </td>
-                        <td className="py-2.5 px-4 text-right align-top whitespace-nowrap">
-                          {isFirst && (
-                            <div className="inline-flex items-center justify-end gap-1.5">
-                              {canReverse &&
-                                (confirmReverseId === entry.id ? (
-                                  <div className="inline-flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      disabled={reversingId === entry.id}
-                                      onClick={() => void handleConfirmReverse(entry.id)}
-                                      className="px-2 py-1 text-xs font-medium bg-amber-600 text-white rounded cursor-pointer"
-                                    >
-                                      Reverse?
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmReverseId(null)}
-                                      className="px-1.5 py-1 text-xs text-slate-600 cursor-pointer"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setConfirmDeleteId(null);
-                                      setConfirmReverseId(entry.id);
-                                    }}
-                                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-600 hover:text-amber-700 rounded cursor-pointer"
-                                  >
-                                    <RotateCcw className="w-3 h-3" />
-                                    Reverse
-                                  </button>
-                                ))}
-
-                              {confirmDeleteId === entry.id ? (
-                                <div className="inline-flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    disabled={deletingId === entry.id}
-                                    onClick={() => void handleConfirmDelete(entry.id)}
-                                    className="px-2 py-1 text-xs font-medium bg-red-600 text-white rounded cursor-pointer"
-                                  >
-                                    Delete?
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteId(null)}
-                                    className="px-1.5 py-1 text-xs text-slate-600 cursor-pointer"
-                                  >
-                                    No
-                                  </button>
-                                </div>
-                              ) : (
-                                <button
-                                  type="button"
-                                  aria-label={`Delete journal entry #${entry.id}`}
-                                  onClick={() => {
-                                    setConfirmReverseId(null);
-                                    setConfirmDeleteId(entry.id);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-500 hover:text-red-700 rounded cursor-pointer"
-                                >
-                                  <Trash2 className="w-3 h-3" />
-                                  Remove
-                                </button>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  }),
-                )}
+              <tbody className="divide-y divide-slate-100 text-xs sm:text-[13px]">
+                {history.map((row) => {
+                  const active = row.month === activeMonth;
+                  const rowProfit = row.net_income >= 0;
+                  return (
+                    <tr
+                      key={row.month}
+                      onClick={() => setSelectedMonth(row.month)}
+                      className={`cursor-pointer transition-colors ${
+                        active ? 'bg-[#FFF6F2] font-semibold' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <td className="py-2.5 px-4 text-slate-900">
+                        {formatMonthLabel(row.month, 'long')}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#0E8A3E]">
+                        {formatRs(row.total_sales, currency)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#C62828]">
+                        {formatRs(row.total_purchases, currency)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
+                        {formatRs(row.total_party_expenses, currency)}
+                      </td>
+                      <td
+                        className={`py-2.5 px-4 text-right font-mono tabular-nums font-bold ${
+                          rowProfit ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                        }`}
+                      >
+                        {row.net_income < 0 ? '-' : ''}
+                        {formatRs(row.net_income, currency)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

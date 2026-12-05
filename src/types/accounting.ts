@@ -60,6 +60,15 @@ export interface StatementLine {
   amount: number;
 }
 
+export interface MonthlyProfitSummary {
+  month: string; // YYYY-MM
+  total_sales: number;
+  total_purchases: number;
+  gross_profit: number;
+  total_party_expenses: number;
+  net_income: number;
+}
+
 export interface FinancialReports {
   summary: {
     cash: number;
@@ -73,6 +82,7 @@ export interface FinancialReports {
     total_credit: number;
   };
   income_statement: {
+    month: string;
     total_sales: number;
     total_purchases: number;
     gross_profit: number;
@@ -83,6 +93,7 @@ export interface FinancialReports {
     total_revenue: number;
     total_expense: number;
     net_income: number;
+    monthly_history?: MonthlyProfitSummary[];
   };
   balance_sheet: {
     assets: StatementLine[];
@@ -151,6 +162,18 @@ export interface StockItem {
   purchase_price: number;
   quantity: number;
   low_stock_alert: number;
+}
+
+export interface StockBillAssociation {
+  bill_id: number;
+  bill_number: string;
+  bill_type: 'BILL' | 'PURCHASE_BILL';
+  bill_date: string;
+  party_name: string;
+  qty: number;
+  rate: number;
+  rate_unit: 'KG' | 'MANN';
+  amount: number;
 }
 
 export interface BillLineItem {
@@ -252,6 +275,11 @@ export interface UnifiedTransaction {
   category?: string;
 }
 
+export interface SyncMeta {
+  revision: number;
+  last_modified_at: number;
+}
+
 export interface DashboardData {
   profile: BusinessProfile;
   accounts: AccountBalance[];
@@ -266,6 +294,7 @@ export interface DashboardData {
   staff_payments: StaffPayment[];
   expenses: ExpenseEntry[];
   all_transactions: UnifiedTransaction[];
+  sync_meta?: SyncMeta;
 }
 
 export interface CommandTrace {

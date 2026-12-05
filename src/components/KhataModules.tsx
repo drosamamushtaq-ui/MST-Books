@@ -4,9 +4,8 @@ import {
   CreditCard,
   Download,
   Edit3,
-  Minus,
+  FileText,
   Package,
-  Plus,
   QrCode,
   Receipt,
   Search,
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react';
 import type {
   AccountBalance,
+  BillView,
   BusinessProfile,
   CashbookEntry,
   ExpenseEntry,
@@ -25,13 +25,18 @@ import type {
   StockItem,
 } from '../types/accounting.ts';
 import { formatKhataDate, formatRs } from '../utils/format.ts';
-import { downloadCashbookPdf, downloadStockPdf } from '../utils/pdfReports.ts';
+import {
+  downloadCashbookPdf,
+  downloadStockItemPdf,
+  downloadStockPdf,
+  getStockBillAssociations,
+} from '../utils/pdfReports.ts';
 
 // ---------------- CASHBOOK ----------------
 interface CashbookViewProps {
   profile: BusinessProfile;
   entries: CashbookEntry[];
-  accounts: AccountBalance[];
+  cashInHand: number;
   embedded?: boolean;
   onOpenFullCashbook?: () => void;
   onBackHome: () => void;
@@ -61,7 +66,7 @@ interface CashbookViewProps {
 export const CashbookView: React.FC<CashbookViewProps> = ({
   profile,
   entries,
-  accounts,
+  cashInHand,
   embedded = false,
   onOpenFullCashbook,
   onBackHome,
@@ -74,8 +79,6 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [amount, setAmount] = useState('');
-  const [category, setCategory] = useState('');
-  const [payMode, setPayMode] = useState<'CASH' | 'BANK' | 'QR' | 'POS'>('CASH');
   const [memo, setMemo] = useState('');
   const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
@@ -90,15 +93,13 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
     return { cashIn, cashOut, net: cashIn - cashOut };
   }, [entries]);
 
-  const cashBal = accounts.find((a) => a.code === '1000')?.balance ?? 0;
+  const cashBal = cashInHand;
 
   const openModal = (dir: 'IN' | 'OUT') => {
     setEditingEntryId(null);
     setModalDir(dir);
     setAmount('');
-    setCategory(dir === 'IN' ? 'Cash Sale' : 'Petty Cash');
     setMemo('');
-    setPayMode('CASH');
     setEntryDate(new Date().toISOString().slice(0, 10));
   };
 
@@ -106,8 +107,6 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
     setEditingEntryId(entry.id);
     setModalDir(entry.direction);
     setAmount(String(entry.amount));
-    setCategory(entry.category);
-    setPayMode(entry.payment_mode);
     setMemo(entry.memo);
     setEntryDate(entry.entry_date);
   };
@@ -125,25 +124,26 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!modalDir || !(Number(amount) > 0)) return;
+    const defaultLabel = modalDir === 'IN' ? 'Cash In' : 'Cash Out';
     setSaving(true);
     try {
       if (editingEntryId !== null) {
         await onUpdateEntry(editingEntryId, {
           direction: modalDir,
           amount: Number(amount),
-          category: category.trim() || (modalDir === 'IN' ? 'Cash In' : 'Cash Out'),
-          payment_mode: payMode,
-          memo: memo.trim() || category.trim(),
+          category: defaultLabel,
+          payment_mode: 'CASH',
+          memo: memo.trim() || defaultLabel,
           entry_date: entryDate,
         });
       } else {
         await onAddEntry({
           direction: modalDir,
           amount: Number(amount),
-          category: category.trim() || (modalDir === 'IN' ? 'Cash In' : 'Cash Out'),
-          payment_mode: payMode,
+          category: defaultLabel,
+          payment_mode: 'CASH',
           account_code: modalDir === 'IN' ? '4000' : '5400',
-          memo: memo.trim() || category.trim(),
+          memo: memo.trim() || defaultLabel,
           entry_date: entryDate,
         });
       }
@@ -181,7 +181,7 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
             <div className="text-right">
-              <p className="text-[11px] text-white/80">Ledger Cash (1000)</p>
+              <p className="text-[11px] text-white/80">Cash in Hand</p>
               <p className="text-sm font-bold font-mono tabular-nums">{formatRs(cashBal, profile.currency)}</p>
             </div>
             <button
@@ -260,7 +260,7 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900 truncate">{c.memo}</p>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    {formatKhataDate(c.entry_date)} · {c.entry_time} · {c.payment_mode}
+                    {formatKhataDate(c.entry_date)} · {c.entry_time}
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -272,7 +272,6 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
                     >
                       {c.direction === 'IN' ? '+' : '-'} {formatRs(c.amount, profile.currency)}
                     </p>
-                    <p className="text-[11px] text-slate-500">{c.category}</p>
                   </div>
                   <div className="flex items-center gap-1">
                     <button
@@ -404,28 +403,6 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Mode</label>
-                <select
-                  value={payMode}
-                  onChange={(e) => setPayMode(e.target.value as 'CASH' | 'BANK' | 'QR' | 'POS')}
-                  className="w-full h-10 px-2.5 text-xs bg-white border border-slate-300 rounded-xl"
-                >
-                  <option value="CASH">Cash</option>
-                  <option value="BANK">Bank Transfer</option>
-                  <option value="QR">QR Payment</option>
-                  <option value="POS">POS Card</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Category</label>
-                <input
-                  type="text"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
-                />
-              </div>
-              <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Memo</label>
                 <input
                   type="text"
@@ -456,32 +433,34 @@ export const CashbookView: React.FC<CashbookViewProps> = ({
 interface StockBookViewProps {
   profile: BusinessProfile;
   items: StockItem[];
+  bills: BillView[];
   onBackHome: () => void;
   onCreateItem: (payload: {
     name: string;
     sku?: string;
     unit: string;
-    sale_price: number;
-    purchase_price: number;
-    quantity: number;
+    sale_price?: number;
+    purchase_price?: number;
+    quantity?: number;
   }) => Promise<void>;
-  onAdjustStock: (id: number, delta: number, memo?: string) => Promise<void>;
+  onDeleteItem: (id: number) => Promise<void>;
 }
 
 export const StockBookView: React.FC<StockBookViewProps> = ({
   profile,
   items,
+  bills,
   onBackHome,
   onCreateItem,
-  onAdjustStock,
+  onDeleteItem,
 }) => {
   const [search, setSearch] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [name, setName] = useState('');
   const [unit, setUnit] = useState('Pcs');
-  const [salePrice, setSalePrice] = useState('');
-  const [purchasePrice, setPurchasePrice] = useState('');
-  const [qty, setQty] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -491,10 +470,42 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
     );
   }, [items, search]);
 
-  const totalStockValue = useMemo(
-    () => items.reduce((acc, i) => acc + i.quantity * i.purchase_price, 0),
-    [items],
-  );
+  const itemBillSummary = useMemo(() => {
+    let totalPurchasedAmt = 0;
+    let totalSoldAmt = 0;
+    const byItemId = new Map<
+      number,
+      {
+        links: ReturnType<typeof getStockBillAssociations>;
+        purchasedQty: number;
+        purchasedAmt: number;
+        soldQty: number;
+        soldAmt: number;
+      }
+    >();
+
+    for (const item of items) {
+      const links = getStockBillAssociations(item, bills);
+      let purchasedQty = 0;
+      let purchasedAmt = 0;
+      let soldQty = 0;
+      let soldAmt = 0;
+      for (const ln of links) {
+        if (ln.bill_type === 'PURCHASE_BILL') {
+          purchasedQty += ln.qty;
+          purchasedAmt += ln.amount;
+        } else {
+          soldQty += ln.qty;
+          soldAmt += ln.amount;
+        }
+      }
+      totalPurchasedAmt += purchasedAmt;
+      totalSoldAmt += soldAmt;
+      byItemId.set(item.id, { links, purchasedQty, purchasedAmt, soldQty, soldAmt });
+    }
+
+    return { totalPurchasedAmt, totalSoldAmt, byItemId };
+  }, [items, bills]);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -502,39 +513,64 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
     await onCreateItem({
       name: name.trim(),
       unit: unit.trim() || 'Pcs',
-      sale_price: Number(salePrice || 0) || 0,
-      purchase_price: Number(purchasePrice || 0) || 0,
-      quantity: Number(qty || 0) || 0,
     });
     setName('');
-    setSalePrice('');
-    setPurchasePrice('');
-    setQty('');
+    setUnit('Pcs');
     setAddOpen(false);
+  };
+
+  const handleConfirmDelete = async (id: number) => {
+    setDeletingId(id);
+    try {
+      await onDeleteItem(id);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleDownloadAllUrduPdf = async () => {
+    setDownloadingPdfKey('all');
+    try {
+      await downloadStockPdf(profile, filtered, bills);
+    } finally {
+      setDownloadingPdfKey(null);
+    }
+  };
+
+  const handleDownloadItemUrduPdf = async (item: StockItem) => {
+    const info = itemBillSummary.byItemId.get(item.id);
+    setDownloadingPdfKey(`item-${item.id}`);
+    try {
+      await downloadStockItemPdf(profile, item, info?.links ?? []);
+    } finally {
+      setDownloadingPdfKey(null);
+    }
   };
 
   return (
     <div className="space-y-4 pb-20 lg:pb-6">
       <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs">
-        <div className="khata-gradient text-white px-4 pt-4 pb-12 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="khata-gradient text-white px-4 pt-4 pb-12 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onBackHome}
-              className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+              className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <h2 className="text-xl font-bold font-display">Stock Book</h2>
+            <h2 className="text-xl font-bold font-display truncate">Stock Book</h2>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => downloadStockPdf(profile, filtered)}
-              className="h-9 px-3.5 rounded-full bg-white text-[#D9381E] font-bold text-xs inline-flex items-center gap-1.5 hover:bg-orange-50 cursor-pointer"
+              disabled={downloadingPdfKey === 'all'}
+              onClick={() => void handleDownloadAllUrduPdf()}
+              className="h-9 px-3.5 rounded-full bg-white text-[#D9381E] font-bold text-xs inline-flex items-center gap-1.5 hover:bg-orange-50 cursor-pointer disabled:opacity-60"
             >
-              <Download className="w-3.5 h-3.5" />
-              PDF
+              <FileText className="w-3.5 h-3.5" />
+              {downloadingPdfKey === 'all' ? 'PDF...' : 'Urdu PDF'}
             </button>
             <button
               type="button"
@@ -547,15 +583,23 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
         </div>
 
         <div className="px-4 -mt-8 pb-4">
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between">
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 grid grid-cols-3 gap-2 text-center">
             <div>
-              <p className="text-xs text-slate-500">Total Stock Items</p>
-              <p className="text-xl font-bold font-mono tabular-nums text-slate-900">{items.length}</p>
+              <p className="text-[11px] text-slate-500">Total Items</p>
+              <p className="text-base sm:text-xl font-bold font-mono tabular-nums text-slate-900">
+                {items.length}
+              </p>
             </div>
-            <div className="text-right">
-              <p className="text-xs text-slate-500">Stock Valuation (Cost)</p>
-              <p className="text-xl font-bold font-mono tabular-nums text-[#0E8A3E]">
-                {formatRs(totalStockValue, profile.currency)}
+            <div className="border-x border-slate-200">
+              <p className="text-[11px] text-slate-500">Total Purchased</p>
+              <p className="text-sm sm:text-lg font-bold font-mono tabular-nums text-[#0E8A3E]">
+                {formatRs(itemBillSummary.totalPurchasedAmt, profile.currency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500">Total Sold</p>
+              <p className="text-sm sm:text-lg font-bold font-mono tabular-nums text-[#C62828]">
+                {formatRs(itemBillSummary.totalSoldAmt, profile.currency)}
               </p>
             </div>
           </div>
@@ -568,60 +612,110 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search stock items or SKU..."
+          placeholder="Search stock items..."
           className="w-full h-11 pl-10 pr-4 text-sm bg-white border border-slate-200 rounded-2xl focus:outline-none focus:border-[#EE5A24]"
         />
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
-        {filtered.map((item) => {
-          const isLow = item.quantity <= item.low_stock_alert;
-          return (
-            <div key={item.id} className="px-4 py-3.5 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-orange-50 text-[#D9381E] flex items-center justify-center shrink-0">
-                  <Package className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 truncate">{item.name}</p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    <span>Sale {formatRs(item.sale_price, profile.currency)}</span>
-                    <span aria-hidden="true"> · </span>
-                    <span>Cost {formatRs(item.purchase_price, profile.currency)}</span>
-                    {isLow && (
-                      <>
-                        <span aria-hidden="true"> · </span>
-                        <span className="text-red-600 font-semibold">Low Stock</span>
-                      </>
-                    )}
-                  </p>
-                </div>
-              </div>
+      <div className="space-y-3">
+        {filtered.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+            {items.length === 0 ? 'No stock items yet. Tap + ADD ITEM to add one.' : 'No matching stock items.'}
+          </div>
+        ) : (
+          filtered.map((item) => {
+            const isConfirming = confirmDeleteId === item.id;
+            const info = itemBillSummary.byItemId.get(item.id);
+            const purchasedQty = info?.purchasedQty ?? 0;
+            const purchasedAmt = info?.purchasedAmt ?? 0;
+            const soldQty = info?.soldQty ?? 0;
+            const soldAmt = info?.soldAmt ?? 0;
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => void onAdjustStock(item.id, -1, `Stock Out: ${item.name}`)}
-                  className="w-8 h-8 rounded-lg bg-red-50 text-[#C62828] hover:bg-red-100 flex items-center justify-center cursor-pointer"
-                  title="Stock Out (-1)"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <span className="min-w-[54px] text-center font-mono text-sm font-bold text-slate-900">
-                  {item.quantity} {item.unit}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void onAdjustStock(item.id, 1, `Stock In: ${item.name}`)}
-                  className="w-8 h-8 rounded-lg bg-emerald-50 text-[#0E8A3E] hover:bg-emerald-100 flex items-center justify-center cursor-pointer"
-                  title="Stock In (+1)"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
+            return (
+              <div
+                key={item.id}
+                className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-2xs"
+              >
+                <div className="px-4 py-3.5 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-xl bg-orange-50 text-[#D9381E] flex items-center justify-center shrink-0 mt-0.5">
+                      <Package className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                          {item.name}
+                        </p>
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-semibold text-slate-700">
+                          {item.unit}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-orange-50 text-[11px] font-mono font-bold text-[#D9381E]">
+                          Stock: {Number(item.quantity.toFixed(2))} {item.unit}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 mt-1">
+                        <span>
+                          Purchased:{' '}
+                          <strong className="font-mono text-[#0E8A3E]">
+                            {Number(purchasedQty.toFixed(2))} kg ({formatRs(purchasedAmt, profile.currency)})
+                          </strong>
+                        </span>
+                        <span>
+                          Sold:{' '}
+                          <strong className="font-mono text-[#C62828]">
+                            {Number(soldQty.toFixed(2))} kg ({formatRs(soldAmt, profile.currency)})
+                          </strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={downloadingPdfKey === `item-${item.id}`}
+                      onClick={() => void handleDownloadItemUrduPdf(item)}
+                      title="Download Item Urdu PDF"
+                      className="h-8 px-2.5 rounded-lg bg-[#FFF6F2] border border-[#FCD6C6] hover:bg-[#FFEEE6] text-[#D9381E] text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      {downloadingPdfKey === `item-${item.id}` ? '...' : 'Urdu PDF'}
+                    </button>
+                    {isConfirming ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={deletingId === item.id}
+                          onClick={() => void handleConfirmDelete(item.id)}
+                          className="h-8 px-2 rounded-lg bg-red-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {deletingId === item.id ? '...' : 'Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="h-8 px-1.5 text-[11px] text-slate-500 cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        aria-label={`Delete ${item.name}`}
+                        title="Delete Item"
+                        className="w-8 h-8 rounded-lg bg-red-50 hover:bg-red-100 text-[#C62828] flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })
+        )}
       </div>
 
       {addOpen && (
@@ -653,52 +747,16 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
                   className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Unit</label>
-                  <input
-                    type="text"
-                    value={unit}
-                    onChange={(e) => setUnit(e.target.value)}
-                    placeholder="Bag, Ctn, Pcs"
-                    className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Opening Qty</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={qty}
-                    onChange={(e) => setQty(e.target.value)}
-                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Sale Price</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={salePrice}
-                    onChange={(e) => setSalePrice(e.target.value)}
-                    required
-                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Purchase Price</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={purchasePrice}
-                    onChange={(e) => setPurchasePrice(e.target.value)}
-                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Unit</label>
+                <input
+                  type="text"
+                  value={unit}
+                  onChange={(e) => setUnit(e.target.value)}
+                  placeholder="Bag, Ctn, Pcs"
+                  required
+                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+                />
               </div>
               <button
                 type="submit"

@@ -23,6 +23,16 @@ export function formatKhataDate(isoDate: string): string {
   });
 }
 
+export function formatMonthLabel(ym: string, style: 'short' | 'long' = 'short'): string {
+  if (!/^\d{4}-\d{2}$/.test(ym || '')) return ym || '';
+  const d = new Date(`${ym}-01T12:00:00`);
+  if (Number.isNaN(d.getTime())) return ym;
+  return d.toLocaleDateString('en-US', {
+    month: style,
+    year: 'numeric',
+  });
+}
+
 export function getInitials(name: string): string {
   const parts = String(name || '')
     .trim()

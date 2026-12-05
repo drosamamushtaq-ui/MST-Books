@@ -14,20 +14,6 @@ import type {
 
 const ACCOUNTING_TOOLS: FunctionDeclaration[] = [
   {
-    name: 'get_chart_of_accounts',
-    description:
-      'List all accounts with their account codes, types (ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE), and current balances.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        filter_type: {
-          type: Type.STRING,
-          description: 'Optional filter: ASSET, LIABILITY, EQUITY, REVENUE, or EXPENSE',
-        },
-      },
-    },
-  },
-  {
     name: 'get_parties',
     description:
       'List all Parties (Customers, Suppliers, Both, Other Persons, Investors, Expense, and Banks) with their current Khata balances.',
@@ -54,28 +40,6 @@ const ACCOUNTING_TOOLS: FunctionDeclaration[] = [
         memo: { type: Type.STRING, description: 'Description or note' },
       },
       required: ['party_name', 'direction', 'amount'],
-    },
-  },
-  {
-    name: 'create_account',
-    description: 'Create a new account in the Chart of Accounts.',
-    parameters: {
-      type: Type.OBJECT,
-      properties: {
-        code: {
-          type: Type.STRING,
-          description: "Numeric account code, e.g. '5500'",
-        },
-        name: {
-          type: Type.STRING,
-          description: "Account name, e.g. 'Internet and Phone'",
-        },
-        acct_type: {
-          type: Type.STRING,
-          description: 'One of ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE',
-        },
-      },
-      required: ['code', 'name', 'acct_type'],
     },
   },
   {
@@ -149,13 +113,13 @@ const ACCOUNTING_TOOLS: FunctionDeclaration[] = [
   {
     name: 'get_financial_reports',
     description:
-      'Get current Trial Balance, Income Statement (P&L), Balance Sheet, and KPI summary.',
+      'Get current Profit & Loss (Income Statement) and Cash summary.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         include_details: {
           type: Type.BOOLEAN,
-          description: 'Whether to return full financial statements',
+          description: 'Whether to return full Profit & Loss details',
         },
       },
     },
@@ -196,17 +160,6 @@ export class AccountingAgent {
     args: Record<string, unknown>,
   ): { result: unknown; summary: string } {
     try {
-      if (name === 'get_chart_of_accounts') {
-        const balances = this.ledger.getAccountBalances();
-        const filterType = typeof args.filter_type === 'string' ? args.filter_type.toUpperCase() : '';
-        const filtered = filterType
-          ? balances.filter((b) => b.type === filterType)
-          : balances;
-        return {
-          result: filtered,
-          summary: `Inspected ${filtered.length} accounts`,
-        };
-      }
 
       if (name === 'get_parties') {
         const parties = this.ledger.getParties();
@@ -239,18 +192,6 @@ export class AccountingAgent {
         return {
           result: tx,
           summary: `${dir} Rs ${Math.round(tx.amount).toLocaleString('en-IN')} (${match.name})`,
-        };
-      }
-
-      if (name === 'create_account') {
-        const created = this.ledger.createAccount(
-          String(args.code ?? ''),
-          String(args.name ?? ''),
-          String(args.acct_type ?? ''),
-        );
-        return {
-          result: created,
-          summary: `Created ${created.code} ${created.name} (${created.type})`,
         };
       }
 
@@ -289,8 +230,11 @@ export class AccountingAgent {
       if (name === 'get_financial_reports') {
         const reports = this.ledger.getFinancialReports();
         return {
-          result: reports,
-          summary: 'Generated Trial Balance, P&L & Balance Sheet',
+          result: {
+            summary: reports.summary,
+            income_statement: reports.income_statement,
+          },
+          summary: 'Generated Profit & Loss & Cash summary',
         };
       }
 
@@ -313,17 +257,18 @@ export class AccountingAgent {
     const toolsUsed: CommandTrace[] = [];
 
     if (
-      ['balance sheet', 'net income', 'profit', 'report', 'summary', 'cash balance', 'trial balance'].some(
+      ['profit', 'loss', 'report', 'summary', 'cash balance', 'net income'].some(
         (w) => low.includes(w),
       )
     ) {
       const rep = this.ledger.getFinancialReports();
       const s = rep.summary;
-      toolsUsed.push({ tool: 'get_financial_reports', summary: 'Queried financial statements' });
+      const pl = rep.income_statement;
+      toolsUsed.push({ tool: 'get_financial_reports', summary: 'Queried Profit & Loss summary' });
       const fmt = (n: number) =>
         `Rs ${Math.round(n).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
       return {
-        reply: `Summary: Cash is ${fmt(s.cash)}, Total Assets are ${fmt(s.total_assets)}, Liabilities are ${fmt(s.total_liabilities)}, and Net Income is ${fmt(s.net_income)}.`,
+        reply: `Monthly Summary (${pl.month}): Cash in Hand is ${fmt(s.cash)}, Month Sales are ${fmt(pl.total_sales)}, Month Purchases are ${fmt(pl.total_purchases)}, and Monthly Net Profit/Loss is ${fmt(pl.net_income)}.`,
         toolsUsed,
       };
     }
@@ -338,26 +283,6 @@ export class AccountingAgent {
       });
       return {
         reply: `Reversed entry #${targetId} with audit-safe journal entry #${res.entry_id}.`,
-        toolsUsed,
-      };
-    }
-
-    const accMatch = low.match(
-      /create\s+(asset|liability|equity|revenue|expense)\s+account\s+(\d+)\s+(?:called\s+)?(.+)/,
-    );
-    if (accMatch) {
-      const [, acctType, code, rawName] = accMatch;
-      const titleName = rawName
-        .trim()
-        .replace(/\.$/, '')
-        .replace(/\b\w/g, (c) => c.toUpperCase());
-      const created = this.ledger.createAccount(code, titleName, acctType.toUpperCase());
-      toolsUsed.push({
-        tool: 'create_account',
-        summary: `Created ${created.code} ${created.name}`,
-      });
-      return {
-        reply: `Created ${created.type} account ${created.code} - ${created.name}.`,
         toolsUsed,
       };
     }
@@ -430,7 +355,7 @@ export class AccountingAgent {
 
     return {
       reply:
-        "Offline Parser understands patterns like 'paid 5,000 for rent', 'invested 100,000 capital', 'invoiced 45,000 on credit', 'create expense account 5500 Internet', 'reverse entry 1', or 'show balance sheet'. Switch to Gemini AI for full natural language & Roman Urdu understanding.",
+        "Offline Parser understands patterns like 'paid 5,000 for rent', 'invested 100,000 capital', 'invoiced 45,000 on credit', or 'show profit report'. Switch to Gemini AI for full natural language & Roman Urdu understanding.",
       toolsUsed,
     };
   }
@@ -443,9 +368,6 @@ export class AccountingAgent {
     contextPartyName?: string;
   }): Promise<AiExtractedTransaction> {
     const ai = this.getClient();
-    const accounts = this.ledger.getAccountBalances();
-    const coaSummary = accounts.map((a) => `${a.code}: ${a.name} (${a.type})`).join('\n');
-
     const promptParts: Part[] = [];
     if (params.imageBase64 && params.mimeType) {
       promptParts.push({
@@ -457,12 +379,9 @@ export class AccountingAgent {
     }
 
     const instruction = [
-      `You are an intelligent Khata & Double-Entry Accounting extractor. Today's date is ${AccountingSystem.todayIso()}.`,
+      `You are an intelligent Khata transaction extractor. Today's date is ${AccountingSystem.todayIso()}.`,
       `Mode: ${params.mode}.`,
       params.contextPartyName ? `Active party context: ${params.contextPartyName}.` : '',
-      'Available Chart of Accounts:',
-      coaSummary,
-      '',
       'Extract transaction details (amount, direction GAVE or GOT, partyName if mentioned, date YYYY-MM-DD, memo, reference, and line items if it is an invoice/receipt).',
       params.text ? `User note / voice transcript: "${params.text}"` : 'Extract details from the attached invoice/receipt image.',
     ]
@@ -511,14 +430,13 @@ export class AccountingAgent {
     const ai = this.getClient();
 
     const systemInstruction = [
-      `You are an expert AI Khata & Double-Entry Accounting Assistant managing a SQLite bookkeeping system (currency: Rs). Today's date is ${AccountingSystem.todayIso()}.`,
+      `You are an expert AI Khata Assistant managing a SQLite bookkeeping system (currency: Rs). Today's date is ${AccountingSystem.todayIso()}.`,
       'Rules:',
-      '1. Always call get_chart_of_accounts or get_parties before posting if unsure of an account code or party name.',
-      '2. When a user records "You Gave" or "You Got" for a person/customer/supplier, use record_party_transaction.',
-      '3. For general accounting transactions, use post_journal_entry ensuring total debits == total credits with at least 2 lines.',
-      '4. You understand English and Roman Urdu accounting commands (e.g., "Talha Mushtaq se 25,000 wasool kiye" or "25,000 ka bijli ka bill cash se pay kiya").',
-      '5. Keep replies clear, accurate, and concise (2–3 sentences max) so they sound natural when spoken aloud.',
-      '6. Never fabricate entry IDs or balances—always cite exact values returned by your tools.',
+      '1. Always call get_parties before posting if unsure of a party name.',
+      '2. When a user records "You Gave" or "You Got" for a person/customer/supplier/investor/expense, use record_party_transaction.',
+      '3. You understand English and Roman Urdu accounting commands (e.g., "Talha Mushtaq se 25,000 wasool kiye" or "25,000 ka bijli ka bill cash se pay kiya").',
+      '4. Keep replies clear, accurate, and concise (2–3 sentences max) so they sound natural when spoken aloud.',
+      '5. Never fabricate entry IDs or balances—always cite exact values returned by your tools.',
     ].join('\n');
 
     const turnContents: Content[] = [

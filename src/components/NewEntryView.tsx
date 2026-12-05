@@ -446,7 +446,6 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
                       onChange={(nextId) => updateRow(row.uid, { partyId: nextId })}
                       currency={profile.currency}
                       placeholder="Select party account..."
-                      onRequestNewParty={() => openQuickPartyModal(row.uid)}
                       compact
                       ariaLabel={`Party account for row ${index + 1}`}
                     />
@@ -516,23 +515,14 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
                     <span className="text-xs font-mono font-bold text-slate-500">
                       Entry #{index + 1}
                     </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openQuickPartyModal(row.uid)}
-                        className="h-9 px-2.5 rounded-lg text-xs font-medium text-[#D9381E] hover:bg-orange-50 cursor-pointer"
-                      >
-                        + Party
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeRow(row.uid)}
-                        aria-label={`Remove entry ${index + 1}`}
-                        className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeRow(row.uid)}
+                      aria-label={`Remove entry ${index + 1}`}
+                      className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
 
                   <div>
@@ -542,7 +532,6 @@ export const NewEntryView: React.FC<NewEntryViewProps> = ({
                       onChange={(nextId) => updateRow(row.uid, { partyId: nextId })}
                       currency={profile.currency}
                       placeholder="Tap to select party account..."
-                      onRequestNewParty={() => openQuickPartyModal(row.uid)}
                       ariaLabel={`Party account for entry ${index + 1}`}
                     />
                     {renderBalancePreview(row)}

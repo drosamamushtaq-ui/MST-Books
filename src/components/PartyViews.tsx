@@ -44,6 +44,7 @@ interface PartyViewsProps {
     id: number,
     payload: { name?: string; phone?: string; party_type?: PartyType; due_date?: string; notes?: string },
   ) => Promise<void>;
+  onDeleteParty: (id: number) => Promise<void>;
   onUpdateTransaction: (
     txId: number,
     payload: { direction: 'GAVE' | 'GOT'; amount: number; tx_date: string; memo: string },
@@ -94,6 +95,7 @@ export const PartyViews: React.FC<PartyViewsProps> = ({
   onOpenChoiceSheet,
   onCreateParty,
   onUpdateParty,
+  onDeleteParty,
   onUpdateTransaction,
   onDeleteTransaction,
   onEditBill,
@@ -134,6 +136,11 @@ export const PartyViews: React.FC<PartyViewsProps> = ({
   const [txError, setTxError] = useState<string | null>(null);
   const [confirmDeleteTxId, setConfirmDeleteTxId] = useState<number | null>(null);
   const [deletingTxId, setDeletingTxId] = useState<number | null>(null);
+
+  // Delete Party confirmation modal state
+  const [partyToDelete, setPartyToDelete] = useState<PartySummary | null>(null);
+  const [deletingParty, setDeletingParty] = useState(false);
+  const [deletePartyError, setDeletePartyError] = useState<string | null>(null);
 
   const selectedParty = useMemo(
     () => parties.find((p) => p.id === selectedPartyId) ?? null,
@@ -273,6 +280,21 @@ export const PartyViews: React.FC<PartyViewsProps> = ({
     }
   };
 
+  const handleConfirmDeleteParty = async () => {
+    if (!partyToDelete) return;
+    setDeletingParty(true);
+    setDeletePartyError(null);
+    try {
+      await onDeleteParty(partyToDelete.id);
+      setPartyToDelete(null);
+      setSettingsOpen(false);
+    } catch (err) {
+      setDeletePartyError(err instanceof Error ? err.message : 'Failed to delete party.');
+    } finally {
+      setDeletingParty(false);
+    }
+  };
+
   const handleCopyReminder = async (party: PartySummary) => {
     const dirText = party.balance >= 0 ? 'credit balance payable to you' : 'receivable balance due';
     const msg = `Assalam-o-Alaikum ${party.name}, your current ledger balance with ${profile.business_name} is ${formatRs(party.balance, profile.currency)} (${dirText}).${party.due_date ? ` Due Date: ${party.due_date}.` : ''} Thank you!`;
@@ -327,14 +349,28 @@ export const PartyViews: React.FC<PartyViewsProps> = ({
                   </p>
                 </button>
               </div>
-              <button
-                type="button"
-                onClick={() => openPartySettings(selectedParty)}
-                aria-label="Party settings"
-                className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
-              >
-                <MoreVertical className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeletePartyError(null);
+                    setPartyToDelete(selectedParty);
+                  }}
+                  aria-label={`Delete ${selectedParty.name}`}
+                  title="Delete Party"
+                  className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPartySettings(selectedParty)}
+                  aria-label="Party settings"
+                  className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
+                >
+                  <MoreVertical className="w-5 h-5" />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -607,23 +643,88 @@ export const PartyViews: React.FC<PartyViewsProps> = ({
                     className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
                   />
                 </div>
-                <div className="flex justify-end gap-2 pt-2">
+                <div className="flex items-center justify-between gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => setSettingsOpen(false)}
+                    onClick={() => {
+                      setDeletePartyError(null);
+                      setPartyToDelete(selectedParty);
+                    }}
+                    className="h-10 px-3.5 rounded-xl text-xs font-bold text-[#C62828] bg-red-50 hover:bg-red-100 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Delete Party
+                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(false)}
+                      className="h-10 px-4 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="h-10 px-5 rounded-xl text-xs font-bold text-white khata-gradient cursor-pointer"
+                    >
+                      Save Settings
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {/* Delete Party Confirmation Modal (Detail View) */}
+        {partyToDelete && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+            onClick={() => !deletingParty && setPartyToDelete(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+            >
+              <div className="bg-[#C62828] text-white px-5 py-4 flex items-center justify-between">
+                <h3 className="text-base font-bold font-display">Delete Party?</h3>
+                <button
+                  type="button"
+                  disabled={deletingParty}
+                  onClick={() => setPartyToDelete(null)}
+                  className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-5 space-y-3.5">
+                <p className="text-sm text-slate-700 leading-relaxed">
+                  Are you sure you want to permanently delete{' '}
+                  <span className="font-bold text-slate-900">{partyToDelete.name}</span>? This will also remove all ledger entries and bills linked to this party.
+                </p>
+                {deletePartyError && <p className="text-xs text-red-700">{deletePartyError}</p>}
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={deletingParty}
+                    onClick={() => setPartyToDelete(null)}
                     className="h-10 px-4 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
-                    type="submit"
-                    className="h-10 px-5 rounded-xl text-xs font-bold text-white khata-gradient cursor-pointer"
+                    type="button"
+                    disabled={deletingParty}
+                    onClick={() => void handleConfirmDeleteParty()}
+                    className="h-10 px-5 rounded-xl text-xs font-bold text-white bg-[#C62828] hover:bg-[#A61E1E] cursor-pointer disabled:opacity-50"
                   >
-                    Save Settings
+                    {deletingParty ? 'Deleting...' : 'Delete Party'}
                   </button>
                 </div>
               </div>
-            </form>
+            </div>
           </div>
         )}
 
@@ -902,39 +1003,55 @@ export const PartyViews: React.FC<PartyViewsProps> = ({
           filteredParties.map((p) => {
             const isGive = p.balance >= 0;
             return (
-              <button
+              <div
                 key={p.id}
-                type="button"
-                onClick={() => onSelectParty(p.id)}
-                className="w-full px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-slate-50 transition-colors text-left cursor-pointer"
+                className="flex items-center justify-between gap-2 px-4 py-3.5 hover:bg-slate-50 transition-colors"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-full bg-slate-100 text-[#D9381E] font-bold text-sm flex items-center justify-center shrink-0">
-                    {getInitials(p.name)}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-sm font-semibold text-slate-900 truncate">{p.name}</p>
-                      <span className="px-1.5 py-0.5 rounded bg-orange-50 text-[10px] font-semibold text-[#D9381E] shrink-0">
-                        {PARTY_TYPE_LABELS[p.party_type]}
-                      </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectParty(p.id)}
+                  className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-11 h-11 rounded-full bg-slate-100 text-[#D9381E] font-bold text-sm flex items-center justify-center shrink-0">
+                      {getInitials(p.name)}
                     </div>
-                    <p className="text-xs text-slate-500 truncate mt-0.5">{p.last_activity}</p>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-sm font-semibold text-slate-900 truncate">{p.name}</p>
+                        <span className="px-1.5 py-0.5 rounded bg-orange-50 text-[10px] font-semibold text-[#D9381E] shrink-0">
+                          {PARTY_TYPE_LABELS[p.party_type]}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 truncate mt-0.5">{p.last_activity}</p>
+                    </div>
                   </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <p
-                    className={`text-sm font-bold font-mono tabular-nums ${
-                      isGive ? 'text-[#0E8A3E]' : 'text-[#C62828]'
-                    }`}
-                  >
-                    {hideBalance ? 'Rs ••••' : formatRs(p.balance, profile.currency)}
-                  </p>
-                  <p className="text-[11px] text-slate-500">
-                    {isGive ? "You'll Give" : "You'll Get"}
-                  </p>
-                </div>
-              </button>
+                  <div className="text-right shrink-0">
+                    <p
+                      className={`text-sm font-bold font-mono tabular-nums ${
+                        isGive ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                      }`}
+                    >
+                      {hideBalance ? 'Rs ••••' : formatRs(p.balance, profile.currency)}
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      {isGive ? "You'll Give" : "You'll Get"}
+                    </p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeletePartyError(null);
+                    setPartyToDelete(p);
+                  }}
+                  aria-label={`Delete ${p.name}`}
+                  title="Delete Party"
+                  className="w-9 h-9 rounded-xl bg-red-50 hover:bg-red-100 text-[#C62828] flex items-center justify-center shrink-0 cursor-pointer no-print"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
             );
           })
         )}
@@ -1068,6 +1185,58 @@ export const PartyViews: React.FC<PartyViewsProps> = ({
               </div>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Delete Party Confirmation Modal (List View) */}
+      {partyToDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+          onClick={() => !deletingParty && setPartyToDelete(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="bg-[#C62828] text-white px-5 py-4 flex items-center justify-between">
+              <h3 className="text-base font-bold font-display">Delete Party?</h3>
+              <button
+                type="button"
+                disabled={deletingParty}
+                onClick={() => setPartyToDelete(null)}
+                className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3.5">
+              <p className="text-sm text-slate-700 leading-relaxed">
+                Are you sure you want to permanently delete{' '}
+                <span className="font-bold text-slate-900">{partyToDelete.name}</span>? This will also remove all ledger entries and bills linked to this party.
+              </p>
+              {deletePartyError && <p className="text-xs text-red-700">{deletePartyError}</p>}
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={deletingParty}
+                  onClick={() => setPartyToDelete(null)}
+                  className="h-10 px-4 rounded-xl text-xs font-semibold text-slate-600 bg-slate-100 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={deletingParty}
+                  onClick={() => void handleConfirmDeleteParty()}
+                  className="h-10 px-5 rounded-xl text-xs font-bold text-white bg-[#C62828] hover:bg-[#A61E1E] cursor-pointer disabled:opacity-50"
+                >
+                  {deletingParty ? 'Deleting...' : 'Delete Party'}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

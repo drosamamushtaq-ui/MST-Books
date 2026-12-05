@@ -208,19 +208,47 @@ export const CalculatorEntryScreen: React.FC<CalculatorEntryScreenProps> = ({
       {/* Form Body */}
       <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4 bg-white">
         <div className="space-y-3">
-          {/* Amount Display Box */}
-          <div className="flex items-center justify-between px-4 py-3.5 rounded-2xl border border-slate-200 bg-slate-50/50">
+          {/* Amount Input Box (supports both direct keyboard typing and calculator keypad) */}
+          <div
+            className={`flex items-center justify-between px-4 py-2.5 rounded-2xl border bg-slate-50/50 transition-colors ${
+              isGot
+                ? 'border-slate-200 focus-within:border-[#0E8A3E] focus-within:bg-white'
+                : 'border-slate-200 focus-within:border-[#C62828] focus-within:bg-white'
+            }`}
+          >
             <div className="flex items-baseline gap-2 min-w-0 flex-1">
-              <span className={`text-lg font-semibold ${accentText}`}>Rs</span>
-              <span className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 truncate">
-                {expr || '0'}
-              </span>
+              <span className={`text-lg font-semibold shrink-0 ${accentText}`}>Rs</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                autoFocus
+                aria-label="Amount"
+                value={expr}
+                onChange={(e) => {
+                  setError(null);
+                  const sanitized = e.target.value
+                    .replace(/,/g, '')
+                    .replace(/[^0-9+\-*/.%]/g, '');
+                  setExpr(sanitized);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === '=' || e.key === 'Enter') {
+                    e.preventDefault();
+                    handleEquals();
+                  } else if (e.key === 'Escape') {
+                    onBack();
+                  }
+                }}
+                placeholder="0"
+                className="w-full min-w-0 bg-transparent text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:outline-none"
+              />
             </div>
             <button
               type="button"
               onClick={handleBackspace}
               aria-label="Backspace"
-              className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer"
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 hover:bg-slate-200/70 cursor-pointer shrink-0"
             >
               <Delete className="w-5 h-5" />
             </button>
@@ -275,7 +303,7 @@ export const CalculatorEntryScreen: React.FC<CalculatorEntryScreenProps> = ({
                           onClick={() => addStockItem(it)}
                           className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 hover:border-slate-400 rounded-lg text-slate-800 cursor-pointer"
                         >
-                          + {it.name} (Rs {formatMoney(it.sale_price)})
+                          + {it.name}{it.sale_price > 0 ? ` (Rs ${formatMoney(it.sale_price)})` : ''}
                         </button>
                       ))}
                     </div>

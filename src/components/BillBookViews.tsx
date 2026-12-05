@@ -35,6 +35,7 @@ import {
   amountToWords,
   formatKhataDate,
   formatMoney,
+  formatMonthLabel,
   formatRs,
 } from '../utils/format.ts';
 import { downloadBillBookPdf, downloadBillPdf } from '../utils/pdfReports.ts';
@@ -67,6 +68,8 @@ interface BillBookViewsProps {
   stockItems: StockItem[];
   initialEditBillId?: number | null;
   onClearInitialEdit?: () => void;
+  initialViewBillId?: number | null;
+  onClearInitialView?: () => void;
   initialCreateBillType?: 'BILL' | 'PURCHASE_BILL' | null;
   onClearInitialCreate?: () => void;
   onBackHome: () => void;
@@ -176,6 +179,8 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   stockItems,
   initialEditBillId,
   onClearInitialEdit,
+  initialViewBillId,
+  onClearInitialView,
   initialCreateBillType,
   onClearInitialCreate,
   onBackHome,
@@ -188,6 +193,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   const [mode, setMode] = useState<'list' | 'view' | 'form'>('list');
   const [billTab, setBillTab] = useState<'BILL' | 'PURCHASE_BILL'>('BILL');
   const [search, setSearch] = useState('');
+  const [selectedMonth, setSelectedMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [viewingBillId, setViewingBillId] = useState<number | null>(null);
@@ -251,6 +257,9 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     return bills.filter((b) => {
       if (billTab === 'PURCHASE_BILL' && b.bill_type !== 'PURCHASE_BILL') return false;
       if (billTab === 'BILL' && b.bill_type === 'PURCHASE_BILL') return false;
+      if (selectedMonth && !startDate && !endDate && b.bill_date.slice(0, 7) !== selectedMonth) {
+        return false;
+      }
       if (startDate && b.bill_date < startDate) return false;
       if (endDate && b.bill_date > endDate) return false;
       if (!q) return true;
@@ -262,7 +271,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
         b.notes.toLowerCase().includes(q)
       );
     });
-  }, [bills, billTab, startDate, endDate, search]);
+  }, [bills, billTab, selectedMonth, startDate, endDate, search]);
 
   const totalSales = useMemo(
     () => filteredBills.reduce((acc, b) => acc + b.total, 0),
@@ -405,6 +414,16 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   }, [initialEditBillId, bills]);
 
   useEffect(() => {
+    if (!initialViewBillId) return;
+    const match = bills.find((b) => b.id === initialViewBillId);
+    if (match) {
+      setBillTab(match.bill_type === 'PURCHASE_BILL' ? 'PURCHASE_BILL' : 'BILL');
+      openViewBill(match);
+      onClearInitialView?.();
+    }
+  }, [initialViewBillId, bills]);
+
+  useEffect(() => {
     if (!initialCreateBillType) return;
     openCreate(initialCreateBillType);
     onClearInitialCreate?.();
@@ -482,7 +501,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
         stock_item_id: stock.id,
         item_name: stock.name,
         qty: '1',
-        rate: String(unitRate),
+        rate: unitRate > 0 ? String(unitRate) : '',
         rate_unit: 'KG',
       },
     ]);
@@ -726,15 +745,26 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                 Urdu PDF
               </button>
               {confirmDeleteId === viewingBill.id ? (
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => void handleDeleteBill(viewingBill.id)}
-                  className="h-9 px-3 rounded-full bg-red-900 text-white font-bold text-xs inline-flex items-center gap-1 hover:bg-red-950 cursor-pointer disabled:opacity-50"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  {deleting ? 'Deleting...' : 'Confirm'}
-                </button>
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => void handleDeleteBill(viewingBill.id)}
+                    className="h-9 px-3 rounded-full bg-red-900 text-white font-bold text-xs inline-flex items-center gap-1 hover:bg-red-950 cursor-pointer disabled:opacity-50"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {deleting ? 'Deleting...' : 'Confirm'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deleting}
+                    onClick={() => setConfirmDeleteId(null)}
+                    aria-label="Cancel delete"
+                    className="w-8 h-8 rounded-full bg-white/15 text-white hover:bg-white/25 flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -1297,7 +1327,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                         onClick={() => addStockLine(st)}
                         className="px-2.5 py-1.5 text-xs bg-white border border-[#FCD6C6] hover:border-[#EE5A24] rounded-lg text-slate-800 cursor-pointer"
                       >
-                        + {st.name} ({formatRs(price, profile.currency)}/kg)
+                        + {st.name}{price > 0 ? ` (${formatRs(price, profile.currency)}/kg)` : ''}
                       </button>
                     );
                   })}
@@ -1805,11 +1835,14 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
           </div>
         </div>
 
-        {/* Floating Summary + Date Filters */}
+        {/* Floating Summary + Month & Date Filters */}
         <div className="px-4 -mt-8 pb-4 space-y-3">
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 flex items-center justify-between gap-3">
             <span className="text-sm text-slate-600">
               {billTab === 'PURCHASE_BILL' ? 'Total purchase' : 'Total sale'}
+              {selectedMonth && !startDate && !endDate
+                ? ` (${formatMonthLabel(selectedMonth)})`
+                : ' (All)'}
             </span>
             <span
               className={`text-xl font-bold font-mono tabular-nums ${
@@ -1820,6 +1853,42 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
             </span>
           </div>
 
+          <div className="flex items-center justify-between gap-2 bg-white rounded-2xl border border-slate-200 px-3.5 py-2">
+            <label className="flex items-center gap-2 flex-1 min-w-0 cursor-pointer">
+              <Calendar className="w-4 h-4 text-[#D9381E] shrink-0" />
+              <span className="text-xs text-slate-500 shrink-0">Month</span>
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(e) => {
+                  setSelectedMonth(e.target.value);
+                  setStartDate('');
+                  setEndDate('');
+                }}
+                className="text-xs font-semibold text-[#D9381E] bg-transparent focus:outline-none cursor-pointer"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                if (selectedMonth) {
+                  setSelectedMonth('');
+                } else {
+                  setSelectedMonth(new Date().toISOString().slice(0, 7));
+                  setStartDate('');
+                  setEndDate('');
+                }
+              }}
+              className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold cursor-pointer shrink-0 ${
+                selectedMonth === '' && !startDate && !endDate
+                  ? 'bg-[#D9381E] text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {selectedMonth === '' ? 'This Month' : 'All Months'}
+            </button>
+          </div>
+
           <div className="grid grid-cols-2 bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <label className="px-3.5 py-2.5 flex items-center gap-2 border-r border-slate-200 cursor-pointer">
               <Calendar className="w-4 h-4 text-[#D9381E] shrink-0" />
@@ -1828,7 +1897,10 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                 <input
                   type="date"
                   value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
+                  onChange={(e) => {
+                    setStartDate(e.target.value);
+                    if (e.target.value) setSelectedMonth('');
+                  }}
                   className="w-full text-xs font-medium text-[#D9381E] bg-transparent focus:outline-none"
                 />
               </div>
@@ -1840,7 +1912,10 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                 <input
                   type="date"
                   value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
+                  onChange={(e) => {
+                    setEndDate(e.target.value);
+                    if (e.target.value) setSelectedMonth('');
+                  }}
                   className="w-full text-xs font-medium text-[#D9381E] bg-transparent focus:outline-none"
                 />
               </div>
@@ -1998,6 +2073,41 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                     >
                       <Download className="w-3.5 h-3.5" />
                     </button>
+                    {confirmDeleteId === b.id ? (
+                      <div
+                        className="inline-flex items-center gap-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          disabled={deleting}
+                          onClick={() => void handleDeleteBill(b.id)}
+                          className="h-7 px-2 rounded-lg bg-red-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {deleting ? '...' : 'Delete'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="h-7 px-1.5 text-[11px] text-slate-500 cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteId(b.id);
+                        }}
+                        title="Delete Bill"
+                        aria-label={`Delete Bill #${b.bill_number}`}
+                        className="w-7 h-7 rounded-lg bg-red-50 hover:bg-red-100 text-[#C62828] flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

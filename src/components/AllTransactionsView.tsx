@@ -76,8 +76,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
     id: number;
     direction: 'IN' | 'OUT';
     amount: string;
-    category: string;
-    payment_mode: 'CASH' | 'BANK' | 'QR' | 'POS';
     memo: string;
     entry_date: string;
   } | null>(null);
@@ -126,8 +124,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
         id: tx.source_id,
         direction: tx.direction === 'GOT' ? 'IN' : 'OUT',
         amount: String(tx.amount),
-        category: tx.category || tx.party_name || 'Cash',
-        payment_mode: (tx.payment_mode as 'CASH' | 'BANK' | 'QR' | 'POS') || 'CASH',
         memo: tx.memo,
         entry_date: tx.date,
       });
@@ -185,14 +181,15 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
     if (!editingCashTx) return;
     const amt = parseFloat(editingCashTx.amount);
     if (!Number.isFinite(amt) || amt <= 0) return;
+    const defaultLabel = editingCashTx.direction === 'IN' ? 'Cash In' : 'Cash Out';
     setSavingEdit(true);
     try {
       await onUpdateCashbook(editingCashTx.id, {
         direction: editingCashTx.direction,
         amount: amt,
-        category: editingCashTx.category.trim() || (editingCashTx.direction === 'IN' ? 'Cash In' : 'Cash Out'),
-        payment_mode: editingCashTx.payment_mode,
-        memo: editingCashTx.memo.trim() || editingCashTx.category.trim() || 'Cashbook entry',
+        category: defaultLabel,
+        payment_mode: 'CASH',
+        memo: editingCashTx.memo.trim() || defaultLabel,
         entry_date: editingCashTx.entry_date,
       });
       setEditingCashTx(null);
@@ -611,35 +608,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
                     onChange={(e) => setEditingCashTx({ ...editingCashTx, entry_date: e.target.value })}
                     className="mt-1 w-full h-11 px-3 rounded-xl border border-slate-300 text-sm"
                   />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Category</label>
-                  <input
-                    type="text"
-                    value={editingCashTx.category}
-                    onChange={(e) => setEditingCashTx({ ...editingCashTx, category: e.target.value })}
-                    className="mt-1 w-full h-11 px-3 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Payment Mode</label>
-                  <select
-                    value={editingCashTx.payment_mode}
-                    onChange={(e) =>
-                      setEditingCashTx({
-                        ...editingCashTx,
-                        payment_mode: e.target.value as 'CASH' | 'BANK' | 'QR' | 'POS',
-                      })
-                    }
-                    className="mt-1 w-full h-11 px-2.5 rounded-xl border border-slate-300 text-sm bg-white"
-                  >
-                    <option value="CASH">Cash</option>
-                    <option value="BANK">Bank Transfer</option>
-                    <option value="QR">QR Pay</option>
-                    <option value="POS">POS / Card</option>
-                  </select>
                 </div>
               </div>
               <div>

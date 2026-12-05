@@ -8,6 +8,7 @@ import type {
   JournalEntryView,
   PartySummary,
   PartyTransaction,
+  StockBillAssociation,
   StockItem,
   UnifiedTransaction,
 } from '../types/accounting.ts';
@@ -864,6 +865,7 @@ export async function downloadIncomeStatementPdf(
   pl: FinancialReports['income_statement'],
 ): Promise<void> {
   const currency = profile.currency || 'Rs';
+  const monthLabel = pl.month || new Date().toISOString().slice(0, 7);
 
   const bodyHtml = `
     <table>
@@ -875,15 +877,15 @@ export async function downloadIncomeStatementPdf(
         </tr>
       </thead>
       <tbody>
-        <tr class="section-row"><td colspan="3">فروخت اور خریداری (Sales &amp; Purchases)</td></tr>
+        <tr class="section-row"><td colspan="3">ماہانہ فروخت اور خریداری (${esc(monthLabel)})</td></tr>
         <tr>
           <td>فروخت</td>
-          <td class="bold">کل فروخت (Sale Bills)</td>
+          <td class="bold">ماہانہ فروخت (Sale Bills)</td>
           <td class="num green">${esc(formatRs(pl.total_sales, currency))}</td>
         </tr>
         <tr>
           <td>خریداری</td>
-          <td class="bold">کل خریداری (Purchase Bills)</td>
+          <td class="bold">ماہانہ خریداری (Purchase Bills)</td>
           <td class="num red">- ${esc(formatRs(pl.total_purchases, currency))}</td>
         </tr>
         <tr>
@@ -892,12 +894,12 @@ export async function downloadIncomeStatementPdf(
           <td class="num ${pl.gross_profit >= 0 ? 'green' : 'red'}">${pl.gross_profit < 0 ? '-' : ''}${esc(formatRs(pl.gross_profit, currency))}</td>
         </tr>
 
-        <tr class="section-row"><td colspan="3">اخراجات از پارٹی (Expense Category from Party)</td></tr>
+        <tr class="section-row"><td colspan="3">ماہانہ اخراجات از پارٹی (Expense Category from Party)</td></tr>
         ${
           pl.party_expenses.length === 0
             ? `<tr>
                 <td>اخراجات</td>
-                <td>کوئی پارٹی اخراجات درج نہیں ہیں</td>
+                <td>اس مہینے کوئی پارٹی اخراجات درج نہیں ہیں</td>
                 <td class="num">${esc(formatRs(0, currency))}</td>
               </tr>`
             : pl.party_expenses
@@ -920,19 +922,19 @@ export async function downloadIncomeStatementPdf(
     </table>
     <div class="totals-box">
       <div class="total-line">
-        <span>کل فروخت</span>
+        <span>ماہانہ فروخت (${esc(monthLabel)})</span>
         <span class="num green">${esc(formatRs(pl.total_sales, currency))}</span>
       </div>
       <div class="total-line">
-        <span>کل خریداری</span>
+        <span>ماہانہ خریداری (${esc(monthLabel)})</span>
         <span class="num red">- ${esc(formatRs(pl.total_purchases, currency))}</span>
       </div>
       <div class="total-line">
-        <span>کل اخراجات از پارٹی</span>
+        <span>ماہانہ پارٹی اخراجات</span>
         <span class="num red">- ${esc(formatRs(pl.total_party_expenses, currency))}</span>
       </div>
       <div class="grand-bar">
-        <span>${pl.net_income >= 0 ? 'خالص منافع' : 'خالص نقصان'}</span>
+        <span>${pl.net_income >= 0 ? 'ماہانہ خالص منافع' : 'ماہانہ خالص نقصان'}</span>
         <span class="num">${pl.net_income < 0 ? '-' : ''}${esc(formatRs(pl.net_income, currency))}</span>
       </div>
     </div>
@@ -940,10 +942,11 @@ export async function downloadIncomeStatementPdf(
 
   const html = buildUrduDocumentHtml({
     profile,
-    title: 'نفع و نقصان کی رپورٹ',
+    title: 'ماہانہ نفع و نقصان کی رپورٹ',
     meta: {
-      rightLabel: 'حساب کتاب فارمولا:',
-      rightValue: 'فروخت − خریداری − پارٹی اخراجات',
+      rightLabel: 'مہینہ:',
+      rightValue: monthLabel,
+      rightSub: 'ہر مہینے کی فروخت اور خریداری صفر سے شروع ہوتی ہے',
       leftLabel: pl.net_income >= 0 ? 'خالص منافع' : 'خالص نقصان',
       leftValue: `${pl.net_income < 0 ? '-' : ''}${formatRs(pl.net_income, currency)}`,
       leftSub: formatPdfDate(new Date().toISOString().slice(0, 10)),
@@ -951,7 +954,7 @@ export async function downloadIncomeStatementPdf(
     bodyHtml,
   });
 
-  await renderHtmlToPdfAndSave(html, 'profit-and-loss-urdu.pdf');
+  await renderHtmlToPdfAndSave(html, `profit-and-loss-${monthLabel}-urdu.pdf`);
 }
 
 export async function downloadBalanceSheetPdf(
@@ -1164,12 +1167,10 @@ export async function downloadCashbookPdf(
     <table>
       <thead>
         <tr>
-          <th style="width:90px;">تاریخ</th>
-          <th style="width:75px;">طریقہ</th>
-          <th style="width:110px;">زمرہ</th>
+          <th style="width:95px;">تاریخ</th>
           <th>تفصیل</th>
-          <th class="left" style="width:100px;">کیش آمد</th>
-          <th class="left" style="width:100px;">کیش خرچ</th>
+          <th class="left" style="width:110px;">کیش آمد</th>
+          <th class="left" style="width:110px;">کیش خرچ</th>
         </tr>
       </thead>
       <tbody>
@@ -1178,8 +1179,6 @@ export async function downloadCashbookPdf(
             (c) => `
           <tr>
             <td class="num">${esc(formatPdfDate(c.entry_date))}</td>
-            <td>${esc(c.payment_mode)}</td>
-            <td>${esc(c.category)}</td>
             <td>${esc(c.memo || '—')}</td>
             <td class="num green">${c.direction === 'IN' ? esc(formatMoney(c.amount)) : ''}</td>
             <td class="num red">${c.direction === 'OUT' ? esc(formatMoney(c.amount)) : ''}</td>
@@ -1220,58 +1219,199 @@ export async function downloadCashbookPdf(
   await renderHtmlToPdfAndSave(html, 'cashbook-report-urdu.pdf');
 }
 
-export async function downloadStockPdf(profile: BusinessProfile, items: StockItem[]): Promise<void> {
+export function getStockBillAssociations(
+  item: StockItem,
+  bills: BillView[],
+): StockBillAssociation[] {
+  const itemNameNorm = item.name.trim().toLowerCase();
+  const links: StockBillAssociation[] = [];
+
+  for (const bill of bills) {
+    for (const li of bill.items) {
+      const idMatches = li.stock_item_id !== null && li.stock_item_id !== undefined && Number(li.stock_item_id) === item.id;
+      const nameMatches =
+        (li.stock_item_id === null || li.stock_item_id === undefined) &&
+        li.item_name.trim().toLowerCase() === itemNameNorm;
+
+      if (idMatches || nameMatches) {
+        links.push({
+          bill_id: bill.id,
+          bill_number: bill.bill_number,
+          bill_type: bill.bill_type === 'PURCHASE_BILL' ? 'PURCHASE_BILL' : 'BILL',
+          bill_date: bill.bill_date,
+          party_name: bill.party_name,
+          qty: Number(li.qty || 0),
+          rate: Number(li.rate || 0),
+          rate_unit: li.rate_unit === 'MANN' ? 'MANN' : 'KG',
+          amount: Number(li.amount || 0),
+        });
+      }
+    }
+  }
+
+  return links;
+}
+
+export async function downloadStockPdf(
+  profile: BusinessProfile,
+  items: StockItem[],
+  bills: BillView[] = [],
+): Promise<void> {
   const currency = profile.currency || 'Rs';
-  const totalVal = items.reduce((acc, i) => acc + i.quantity * i.purchase_price, 0);
+  let grandPurchasedAmt = 0;
+  let grandSoldAmt = 0;
+
+  const itemDetails = items.map((it) => {
+    const links = getStockBillAssociations(it, bills);
+    let purchasedQty = 0;
+    let purchasedAmt = 0;
+    let soldQty = 0;
+    let soldAmt = 0;
+    for (const ln of links) {
+      if (ln.bill_type === 'PURCHASE_BILL') {
+        purchasedQty += ln.qty;
+        purchasedAmt += ln.amount;
+      } else {
+        soldQty += ln.qty;
+        soldAmt += ln.amount;
+      }
+    }
+    grandPurchasedAmt += purchasedAmt;
+    grandSoldAmt += soldAmt;
+    return { item: it, links, purchasedQty, purchasedAmt, soldQty, soldAmt };
+  });
+
+  const summaryTableHtml = `
+    <table>
+      <thead>
+        <tr>
+          <th class="center" style="width:38px;">#</th>
+          <th>آئٹم کا نام</th>
+          <th class="center" style="width:75px;">یونٹ</th>
+          <th class="left" style="width:140px;">کل خریداری</th>
+          <th class="left" style="width:140px;">کل فروخت</th>
+          <th class="left" style="width:110px;">موجودہ اسٹاک</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${itemDetails
+          .map(
+            ({ item, purchasedQty, purchasedAmt, soldQty, soldAmt }, idx) => `
+          <tr>
+            <td class="center num">${idx + 1}</td>
+            <td class="bold">${esc(item.name)}</td>
+            <td class="center">${esc(item.unit)}</td>
+            <td class="num green">${Number(purchasedQty.toFixed(2))} (${esc(formatRs(purchasedAmt, currency))})</td>
+            <td class="num red">${Number(soldQty.toFixed(2))} (${esc(formatRs(soldAmt, currency))})</td>
+            <td class="num bold">${esc(Number(item.quantity.toFixed(2)))} ${esc(item.unit)}</td>
+          </tr>`,
+          )
+          .join('')}
+      </tbody>
+    </table>
+  `;
+
+  const bodyHtml = `
+    ${summaryTableHtml}
+    <div class="totals-box">
+      <div class="total-line">
+        <span>کل خریداری</span>
+        <span class="num green">${esc(formatRs(grandPurchasedAmt, currency))}</span>
+      </div>
+      <div class="total-line">
+        <span>کل فروخت</span>
+        <span class="num red">${esc(formatRs(grandSoldAmt, currency))}</span>
+      </div>
+      <div class="grand-bar">
+        <span>کل اسٹاک آئٹمز</span>
+        <span class="num">${items.length}</span>
+      </div>
+    </div>
+  `;
+
+  const html = buildUrduDocumentHtml({
+    profile,
+    title: 'اسٹاک بک رپورٹ',
+    meta: {
+      rightLabel: 'کل اشیاء:',
+      rightValue: `${items.length} آئٹمز`,
+      leftLabel: 'تاریخ رپورٹ',
+      leftValue: formatPdfDate(new Date().toISOString().slice(0, 10)),
+    },
+    bodyHtml,
+  });
+
+  await renderHtmlToPdfAndSave(html, 'stock-book-urdu.pdf');
+}
+
+export async function downloadStockItemPdf(
+  profile: BusinessProfile,
+  item: StockItem,
+  links: StockBillAssociation[],
+): Promise<void> {
+  const currency = profile.currency || 'Rs';
+  let purchasedQty = 0;
+  let purchasedAmt = 0;
+  let soldQty = 0;
+  let soldAmt = 0;
+
+  for (const ln of links) {
+    if (ln.bill_type === 'PURCHASE_BILL') {
+      purchasedQty += ln.qty;
+      purchasedAmt += ln.amount;
+    } else {
+      soldQty += ln.qty;
+      soldAmt += ln.amount;
+    }
+  }
 
   const bodyHtml = `
     <table>
       <thead>
         <tr>
-          <th class="center" style="width:40px;">#</th>
-          <th>آئٹم کا نام</th>
-          <th class="left" style="width:95px;">وزن / مقدار</th>
-          <th class="left" style="width:105px;">قیمت خرید</th>
-          <th class="left" style="width:105px;">قیمت فروخت</th>
-          <th class="left" style="width:120px;">اسٹاک مالیت</th>
+          <th>تفصیل</th>
+          <th class="left" style="width:140px;">مقدار / وزن</th>
+          <th class="left" style="width:150px;">کل رقم</th>
         </tr>
       </thead>
       <tbody>
-        ${items
-          .map(
-            (it, idx) => `
-          <tr>
-            <td class="center num">${idx + 1}</td>
-            <td class="bold">${esc(it.name)}</td>
-            <td class="num">${esc(it.quantity)} کلو</td>
-            <td class="num">${esc(formatMoney(it.purchase_price))}</td>
-            <td class="num">${esc(formatMoney(it.sale_price))}</td>
-            <td class="num bold">${esc(formatRs(it.quantity * it.purchase_price, currency))}</td>
-          </tr>`,
-          )
-          .join('')}
-      </tbody>
-      <tfoot>
         <tr>
-          <td colspan="5">کل اسٹاک مالیت (لاگت کے مطابق)</td>
-          <td class="num">${esc(formatRs(totalVal, currency))}</td>
+          <td class="bold">کل خریداری</td>
+          <td class="num green">${Number(purchasedQty.toFixed(2))} کلو</td>
+          <td class="num green bold">${esc(formatRs(purchasedAmt, currency))}</td>
         </tr>
-      </tfoot>
+        <tr>
+          <td class="bold">کل فروخت</td>
+          <td class="num red">${Number(soldQty.toFixed(2))} کلو</td>
+          <td class="num red bold">${esc(formatRs(soldAmt, currency))}</td>
+        </tr>
+      </tbody>
     </table>
+    <div class="totals-box">
+      <div class="total-line">
+        <span>آئٹم کا نام</span>
+        <span class="bold">${esc(item.name)} (${esc(item.unit)})</span>
+      </div>
+      <div class="grand-bar">
+        <span>موجودہ اسٹاک</span>
+        <span class="num">${esc(Number(item.quantity.toFixed(2)))} ${esc(item.unit)}</span>
+      </div>
+    </div>
   `;
 
   const html = buildUrduDocumentHtml({
     profile,
-    title: 'اسٹاک رپورٹ',
+    title: `اسٹاک آئٹم رپورٹ — ${item.name}`,
     meta: {
-      rightLabel: 'کل اشیاء:',
-      rightValue: `${items.length} آئٹمز`,
-      leftLabel: 'اسٹاک مالیت',
-      leftValue: formatRs(totalVal, currency),
+      rightLabel: 'آئٹم / یونٹ:',
+      rightValue: `${item.name} (${item.unit})`,
+      leftLabel: 'موجودہ اسٹاک',
+      leftValue: `${Number(item.quantity.toFixed(2))} ${item.unit}`,
       leftSub: formatPdfDate(new Date().toISOString().slice(0, 10)),
     },
     bodyHtml,
   });
 
-  await renderHtmlToPdfAndSave(html, 'stock-report-urdu.pdf');
+  const safeSlug = item.name.toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'item';
+  await renderHtmlToPdfAndSave(html, `stock-${safeSlug}-urdu.pdf`);
 }

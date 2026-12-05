@@ -18,19 +18,20 @@ async function startServer() {
 
   const app = express();
   const httpServer = http.createServer(app);
-  app.use(express.json({ limit: '10mb' }));
+  app.use(express.json({ limit: '25mb' }));
 
   app.get(['/health', '/_ah/health'], (_req, res) => {
     res.status(200).json({ ok: true });
   });
 
-  app.get('/api/dashboard', (_req, res) => {
+  app.get('/api/dashboard', (req, res) => {
     try {
+      const month = typeof req.query.month === 'string' ? req.query.month : undefined;
       res.json({
         profile: ledger.getBusinessProfile(),
         accounts: ledger.getAccountBalances(),
         entries: ledger.getJournalEntries(100),
-        reports: ledger.getFinancialReports(),
+        reports: ledger.getFinancialReports(month),
         parties: ledger.getParties(),
         party_transactions: ledger.getPartyTransactions(),
         stock: ledger.getStockItems(),
@@ -40,10 +41,47 @@ async function startServer() {
         staff_payments: ledger.getStaffPayments(),
         expenses: ledger.getExpenses(),
         all_transactions: ledger.getAllTransactions(),
+        sync_meta: ledger.getSyncMeta(),
       });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to load dashboard data',
+      });
+    }
+  });
+
+  app.get('/api/state/export', (_req, res) => {
+    try {
+      res.json({ ok: true, ...ledger.exportSnapshot() });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to export database snapshot.',
+      });
+    }
+  });
+
+  app.post('/api/state/restore', (req, res) => {
+    try {
+      const dbBase64 = String(req.body?.db_base64 ?? '');
+      const sync_meta = ledger.importSnapshot(dbBase64);
+      res.json({ ok: true, sync_meta });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to restore database snapshot.',
+      });
+    }
+  });
+
+  app.get('/api/reports/monthly', (req, res) => {
+    try {
+      const month = typeof req.query.month === 'string' ? req.query.month : undefined;
+      res.json({ ok: true, reports: ledger.getFinancialReports(month) });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to load monthly report.',
       });
     }
   });
@@ -81,6 +119,23 @@ async function startServer() {
       res.status(400).json({
         ok: false,
         error: err instanceof Error ? err.message : 'Could not update party.',
+      });
+    }
+  });
+
+  app.delete('/api/parties/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, error: 'Invalid party ID.' });
+        return;
+      }
+      ledger.deleteParty(id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not delete party.',
       });
     }
   });
@@ -196,6 +251,23 @@ async function startServer() {
       res.status(400).json({
         ok: false,
         error: err instanceof Error ? err.message : 'Could not adjust stock quantity.',
+      });
+    }
+  });
+
+  app.delete('/api/stock/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, error: 'Invalid stock item ID.' });
+        return;
+      }
+      ledger.deleteStockItem(id);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not delete stock item.',
       });
     }
   });
