@@ -28,6 +28,7 @@ import type {
   BusinessProfile,
   PartySummary,
   PartyType,
+  SteelMill,
   StockItem,
 } from '../types/accounting.ts';
 import {
@@ -39,6 +40,21 @@ import {
   formatRs,
 } from '../utils/format.ts';
 import { downloadBillBookPdf, downloadBillPdf } from '../utils/pdfReports.ts';
+import {
+  calculateSteelMillLabour,
+  findMatchingSteelMill,
+  MILL_MAX_STANDARD_WEIGHT_KG,
+  MILL_MIN_STANDARD_WEIGHT_KG,
+  normalizeMillName,
+} from '../utils/steelMills.ts';
+import {
+  computeAqtAdjustedSaleRate,
+  findStockItemByNameOrId,
+  getAqtStandardRate,
+  isAqtItemName,
+  isAqtLinkedItemName,
+} from '../utils/stockRates.ts';
+import { AmountInput } from './AmountInput.tsx';
 import { PartyPickerField } from './PartyPickerModal.tsx';
 
 export interface BillMutationPayload {
@@ -66,6 +82,8 @@ interface BillBookViewsProps {
   bills: BillView[];
   parties: PartySummary[];
   stockItems: StockItem[];
+  steelMills?: SteelMill[];
+  activeAqtRate?: number | null;
   initialEditBillId?: number | null;
   onClearInitialEdit?: () => void;
   initialViewBillId?: number | null;
@@ -74,6 +92,7 @@ interface BillBookViewsProps {
   onClearInitialCreate?: () => void;
   onBackHome: () => void;
   onOpenStockBook: () => void;
+  onOpenSteelMills?: () => void;
   onCreateBill: (payload: BillMutationPayload) => Promise<void>;
   onUpdateBill: (id: number, payload: BillMutationPayload) => Promise<void>;
   onDeleteBill: (id: number) => Promise<void>;
@@ -177,6 +196,8 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   bills,
   parties,
   stockItems,
+  steelMills = [],
+  activeAqtRate,
   initialEditBillId,
   onClearInitialEdit,
   initialViewBillId,
@@ -185,6 +206,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   onClearInitialCreate,
   onBackHome,
   onOpenStockBook,
+  onOpenSteelMills,
   onCreateBill,
   onUpdateBill,
   onDeleteBill,
@@ -209,10 +231,13 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   const [billType, setBillType] = useState<'BILL' | 'PURCHASE_BILL'>('BILL');
   const [partyId, setPartyId] = useState<string>('');
   const [millName, setMillName] = useState('');
+  const [millDropdownOpen, setMillDropdownOpen] = useState(false);
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [items, setItems] = useState<DraftBillItem[]>([]);
+  const [billAqtRate, setBillAqtRate] = useState<string>('');
   const [showItemAdder, setShowItemAdder] = useState(false);
   const [labourAmount, setLabourAmount] = useState('0');
+  const [labourManuallyEdited, setLabourManuallyEdited] = useState(false);
   const [prevBalMode, setPrevBalMode] = useState<'ADD' | 'DEDUCT'>('ADD');
   const [prevBalAmount, setPrevBalAmount] = useState('0');
   const [manualAmount, setManualAmount] = useState('');
@@ -223,6 +248,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const millPickerRef = useRef<HTMLDivElement | null>(null);
 
   // Quick Add Party modal state
   const [addPartyOpen, setAddPartyOpen] = useState(false);
@@ -337,8 +363,128 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     }
   };
 
+  const aqtStandardRate = useMemo(() => getAqtStandardRate(stockItems), [stockItems]);
+
+  const effectiveSaleAqtRate = useMemo(() => {
+    if (billType !== 'BILL') return null;
+    const aqtRow = items.find((it) => isAqtItemName(it.item_name));
+    if (aqtRow) {
+      const parsedRowRate = Number(aqtRow.rate || 0) || 0;
+      if (parsedRowRate > 0) return parsedRowRate;
+    }
+    const parsedBillAqt = Number(billAqtRate || 0) || 0;
+    if (parsedBillAqt > 0) return parsedBillAqt;
+    if (activeAqtRate && activeAqtRate > 0) return activeAqtRate;
+    return aqtStandardRate;
+  }, [billType, items, billAqtRate, activeAqtRate, aqtStandardRate]);
+
+  const billAqtDelta =
+    billType === 'BILL' && effectiveSaleAqtRate !== null
+      ? effectiveSaleAqtRate - aqtStandardRate
+      : 0;
+
+  const hasAqtOrLinkedStock = useMemo(
+    () => stockItems.some((s) => isAqtItemName(s.name) || isAqtLinkedItemName(s.name)),
+    [stockItems],
+  );
+
+  const applySaleAqtRate = (nextRateVal: string, editedAqtIdx?: number) => {
+    setBillAqtRate(nextRateVal);
+    if (billType !== 'BILL') return;
+    const parsed = Number(nextRateVal || 0) || 0;
+    const targetAqt = parsed > 0 ? parsed : aqtStandardRate;
+    setItems((prev) =>
+      prev.map((row, idx) => {
+        if (editedAqtIdx !== undefined && idx === editedAqtIdx) {
+          return { ...row, rate: nextRateVal };
+        }
+        if (isAqtItemName(row.item_name) && editedAqtIdx === undefined) {
+          return { ...row, rate: nextRateVal };
+        }
+        if (isAqtLinkedItemName(row.item_name)) {
+          const adjusted = computeAqtAdjustedSaleRate(
+            row.item_name,
+            stockItems,
+            targetAqt,
+            row.stock_item_id,
+          );
+          if (adjusted > 0) {
+            return { ...row, rate: String(adjusted) };
+          }
+        }
+        return row;
+      }),
+    );
+  };
+
+  const matchedSteelMill = useMemo(
+    () => findMatchingSteelMill(millName, steelMills),
+    [millName, steelMills],
+  );
+
+  const autoMillLabour = useMemo(
+    () =>
+      matchedSteelMill
+        ? calculateSteelMillLabour(matchedSteelMill.standard_labour, formTotalWeight)
+        : null,
+    [matchedSteelMill, formTotalWeight],
+  );
+
+  const filteredSteelMillOptions = useMemo(() => {
+    const q = normalizeMillName(millName);
+    if (!q || (matchedSteelMill && normalizeMillName(matchedSteelMill.name) === q)) {
+      return steelMills;
+    }
+    return steelMills.filter((m) => m.name.toLowerCase().includes(q));
+  }, [millName, steelMills, matchedSteelMill]);
+
+  useEffect(() => {
+    if (!millDropdownOpen) return;
+    const onDocDown = (ev: MouseEvent) => {
+      if (millPickerRef.current && !millPickerRef.current.contains(ev.target as Node)) {
+        setMillDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [millDropdownOpen]);
+
+  useEffect(() => {
+    if (mode !== 'form') return;
+    if (!matchedSteelMill || !autoMillLabour || labourManuallyEdited) return;
+    const nextStr = String(autoMillLabour.labour);
+    if (labourAmount !== nextStr) {
+      setLabourAmount(nextStr);
+    }
+  }, [mode, matchedSteelMill, autoMillLabour, labourManuallyEdited, labourAmount]);
+
+  const handleMillNameInput = (nextVal: string) => {
+    const prevMatchedId = matchedSteelMill?.id ?? null;
+    setMillName(nextVal);
+    const nextMatched = findMatchingSteelMill(nextVal, steelMills);
+    if (nextMatched) {
+      if (nextMatched.id !== prevMatchedId) {
+        setLabourManuallyEdited(false);
+      }
+    } else if (!nextVal.trim() && prevMatchedId !== null && !labourManuallyEdited) {
+      setLabourAmount('0');
+    }
+  };
+
+  const handleSelectSteelMill = (mill: SteelMill) => {
+    setMillName(mill.name);
+    setMillDropdownOpen(false);
+    setLabourManuallyEdited(false);
+    const calc = calculateSteelMillLabour(mill.standard_labour, formTotalWeight);
+    setLabourAmount(String(calc.labour));
+  };
+
   const openCreate = (targetType?: 'BILL' | 'PURCHASE_BILL') => {
     const chosenType = targetType ?? billTab;
+    const initialAqt =
+      chosenType === 'BILL' && activeAqtRate && activeAqtRate > 0
+        ? activeAqtRate
+        : getAqtStandardRate(stockItems);
     setEditingBillId(null);
     setBillTab(chosenType);
     setBillNumber(String(bills.length + 1));
@@ -346,10 +492,13 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     setBillDate(today);
     setPartyId('');
     setMillName('');
+    setMillDropdownOpen(false);
     setVehicleNumber('');
     setItems([]);
+    setBillAqtRate(String(initialAqt));
     setShowItemAdder(false);
     setLabourAmount('0');
+    setLabourManuallyEdited(false);
     setPrevBalMode('ADD');
     setPrevBalAmount('0');
     setManualAmount('');
@@ -377,6 +526,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     setBillDate(bill.bill_date);
     setPartyId(bill.party_id ? String(bill.party_id) : '');
     setMillName(bill.mill_name || '');
+    setMillDropdownOpen(false);
     setVehicleNumber(bill.vehicle_number || '');
     setItems(
       bill.items.map((it) => ({
@@ -387,8 +537,22 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
         rate_unit: it.rate_unit === 'MANN' ? 'MANN' : 'KG',
       })),
     );
+    const savedAqtRow = bill.items.find((it) => isAqtItemName(it.item_name));
+    setBillAqtRate(
+      savedAqtRow && savedAqtRow.rate > 0
+        ? String(savedAqtRow.rate)
+        : String(getAqtStandardRate(stockItems)),
+    );
     setShowItemAdder(bill.items.length === 0);
-    setLabourAmount(String(bill.labour_amount ?? 0));
+    const savedLabour = Math.round(bill.labour_amount ?? 0);
+    setLabourAmount(String(savedLabour));
+    const existingMill = findMatchingSteelMill(bill.mill_name || '', steelMills);
+    const existingAuto = existingMill
+      ? calculateSteelMillLabour(existingMill.standard_labour, bill.total_weight)
+      : null;
+    setLabourManuallyEdited(
+      existingAuto ? savedLabour !== existingAuto.labour : false,
+    );
     const savedPrev = Number(bill.previous_balance ?? 0);
     setPrevBalMode(savedPrev < 0 ? 'DEDUCT' : 'ADD');
     setPrevBalAmount(String(Math.round(Math.abs(savedPrev))));
@@ -494,7 +658,12 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     const unitRate =
       billType === 'PURCHASE_BILL'
         ? stock.purchase_price || stock.sale_price
-        : stock.sale_price;
+        : computeAqtAdjustedSaleRate(
+            stock.name,
+            stockItems,
+            effectiveSaleAqtRate,
+            stock.id,
+          );
     setItems((prev) => [
       ...prev,
       {
@@ -1271,17 +1440,71 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
 
           {/* Mill Name & Vehicle Number */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="relative">
-              <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
+            <div ref={millPickerRef} className="relative">
+              <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500 z-10">
                 Mill Name (مل کا نام)
               </label>
               <input
                 type="text"
                 value={millName}
-                onChange={(e) => setMillName(e.target.value)}
-                placeholder="e.g. Al-Madina Flour Mills"
+                onFocus={() => setMillDropdownOpen(true)}
+                onChange={(e) => {
+                  handleMillNameInput(e.target.value);
+                  setMillDropdownOpen(true);
+                }}
+                placeholder="Select or type Steel Mill..."
+                autoComplete="off"
                 className="w-full h-11 px-3.5 text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
               />
+              {matchedSteelMill && (
+                <span className="mt-1 block px-1 text-[11px] font-medium text-[#0E8A3E]">
+                  Linked Mill · Standard Labour {formatRs(matchedSteelMill.standard_labour, profile.currency)} ({formatMoney(MILL_MIN_STANDARD_WEIGHT_KG)}–{formatMoney(MILL_MAX_STANDARD_WEIGHT_KG)} kg)
+                </span>
+              )}
+              {millDropdownOpen && (steelMills.length > 0 || onOpenSteelMills) && (
+                <div className="absolute left-0 right-0 top-12 z-30 bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden max-h-60 overflow-y-auto">
+                  {filteredSteelMillOptions.length === 0 ? (
+                    <div className="px-3.5 py-2.5 text-xs text-slate-500">
+                      No matching Steel Mill. Typing custom mill name.
+                    </div>
+                  ) : (
+                    filteredSteelMillOptions.map((m) => {
+                      const active = matchedSteelMill?.id === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleSelectSteelMill(m);
+                          }}
+                          className={`w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2 text-xs hover:bg-[#FFF6F2] cursor-pointer ${
+                            active ? 'bg-[#FFF6F2] font-bold text-[#D9381E]' : 'text-slate-800'
+                          }`}
+                        >
+                          <span className="truncate">{m.name}</span>
+                          <span className="font-mono text-[11px] font-semibold text-slate-600 shrink-0">
+                            {formatRs(m.standard_labour, profile.currency)}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                  {onOpenSteelMills && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setMillDropdownOpen(false);
+                        onOpenSteelMills();
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-[11px] font-bold text-[#D9381E] bg-[#FFF6F2] border-t border-[#FCE6DC] hover:bg-[#FFEEE6] cursor-pointer"
+                    >
+                      + Add / Edit Steel Mills
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="relative">
@@ -1314,12 +1537,54 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
             </button>
 
             {showItemAdder && (
-              <div className="p-3 bg-[#FFF6F2] border-t border-[#FCE6DC] space-y-2">
+              <div className="p-3 bg-[#FFF6F2] border-t border-[#FCE6DC] space-y-2.5">
+                {!isPurchase && hasAqtOrLinkedStock && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#FCD6C6] rounded-xl px-3 py-2">
+                    <div className="text-[11px] text-slate-600">
+                      <span className="font-bold text-[#D9381E]">AQT Sale Rate</span>{' '}
+                      <span>(Std {formatRs(aqtStandardRate, profile.currency)})</span>
+                      {billAqtDelta !== 0 && (
+                        <span
+                          className={`ml-1.5 font-mono font-bold ${
+                            billAqtDelta > 0 ? 'text-[#0E8A3E]' : 'text-[#C62828]'
+                          }`}
+                        >
+                          {billAqtDelta > 0
+                            ? `+${formatMoney(billAqtDelta)} on linked items`
+                            : `-${formatMoney(Math.abs(billAqtDelta))} on linked items`}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <AmountInput
+                        value={billAqtRate}
+                        onValueChange={(nextVal) => applySaleAqtRate(nextVal)}
+                        placeholder={formatMoney(aqtStandardRate)}
+                        className="w-28 h-8 px-2.5 text-right text-xs font-mono font-bold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#EE5A24]"
+                      />
+                      {billAqtDelta !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() => applySaleAqtRate(String(aqtStandardRate))}
+                          className="h-8 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 cursor-pointer"
+                        >
+                          Std
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap gap-1.5">
                   {stockItems.map((st) => {
                     const price = isPurchase
                       ? st.purchase_price || st.sale_price
-                      : st.sale_price;
+                      : computeAqtAdjustedSaleRate(
+                          st.name,
+                          stockItems,
+                          effectiveSaleAqtRate,
+                          st.id,
+                        );
                     return (
                       <button
                         key={st.id}
@@ -1327,7 +1592,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                         onClick={() => addStockLine(st)}
                         className="px-2.5 py-1.5 text-xs bg-white border border-[#FCD6C6] hover:border-[#EE5A24] rounded-lg text-slate-800 cursor-pointer"
                       >
-                        + {st.name}{price > 0 ? ` (${formatRs(price, profile.currency)}/kg)` : ''}
+                        + {st.name}{price > 0 ? ` (${formatRs(price, profile.currency)})` : ''}
                       </button>
                     );
                   })}
@@ -1367,11 +1632,36 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                       <input
                         type="text"
                         value={it.item_name}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const nextName = e.target.value;
+                          const matched = findStockItemByNameOrId(stockItems, nextName);
                           setItems((prev) =>
-                            prev.map((row, i) => (i === idx ? { ...row, item_name: e.target.value } : row)),
-                          )
-                        }
+                            prev.map((row, i) => {
+                              if (i !== idx) return row;
+                              const curRateNum = Number(row.rate || 0) || 0;
+                              let nextRate = row.rate;
+                              if (
+                                billType === 'BILL' &&
+                                curRateNum <= 0 &&
+                                (isAqtItemName(nextName) || isAqtLinkedItemName(nextName) || matched)
+                              ) {
+                                const autoRate = computeAqtAdjustedSaleRate(
+                                  nextName,
+                                  stockItems,
+                                  effectiveSaleAqtRate,
+                                  matched?.id,
+                                );
+                                if (autoRate > 0) nextRate = String(autoRate);
+                              }
+                              return {
+                                ...row,
+                                item_name: nextName,
+                                stock_item_id: matched ? matched.id : null,
+                                rate: nextRate,
+                              };
+                            }),
+                          );
+                        }}
                         placeholder="Item name"
                         className="col-span-11 sm:col-span-4 h-9 px-2.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#EE5A24]"
                       />
@@ -1403,16 +1693,17 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                         </span>
                       </div>
 
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
+                      <AmountInput
                         value={it.rate}
-                        onChange={(e) =>
+                        onValueChange={(nextVal) => {
+                          if (billType === 'BILL' && isAqtItemName(it.item_name)) {
+                            applySaleAqtRate(nextVal, idx);
+                            return;
+                          }
                           setItems((prev) =>
-                            prev.map((row, i) => (i === idx ? { ...row, rate: e.target.value } : row)),
-                          )
-                        }
+                            prev.map((row, i) => (i === idx ? { ...row, rate: nextVal } : row)),
+                          );
+                        }}
                         placeholder="Rate"
                         className="col-span-3 sm:col-span-2 h-9 px-2 text-right text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#EE5A24]"
                       />
@@ -1495,12 +1786,9 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
           {items.length === 0 && (
             <div className="flex items-center justify-between gap-4 py-1">
               <span className="text-sm font-medium text-slate-600">Goods / Bill Amount</span>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
+              <AmountInput
                 value={manualAmount}
-                onChange={(e) => setManualAmount(e.target.value)}
+                onValueChange={setManualAmount}
                 placeholder="Enter Amount"
                 className="w-48 h-11 px-4 text-right text-base font-bold font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
               />
@@ -1509,19 +1797,50 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
 
           {/* Labour + Previous Balance (Replaces Discount & Tax) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="relative">
-              <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
-                Labour (مزدوری)
-              </label>
-              <input
-                type="number"
-                min="0"
-                step="0.01"
-                value={labourAmount}
-                onChange={(e) => setLabourAmount(e.target.value)}
-                placeholder="0"
-                className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
-              />
+            <div className="space-y-1">
+              <div className="relative">
+                <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
+                  Labour (مزدوری)
+                </label>
+                <AmountInput
+                  value={labourAmount}
+                  onValueChange={(nextVal) => {
+                    setLabourAmount(nextVal);
+                    if (matchedSteelMill) {
+                      setLabourManuallyEdited(true);
+                    }
+                  }}
+                  placeholder="0"
+                  className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+                />
+              </div>
+              {matchedSteelMill && autoMillLabour && (
+                <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+                  <span className="text-slate-600">
+                    {labourManuallyEdited ? (
+                      'Custom labour (differs from mill auto-calc)'
+                    ) : autoMillLabour.mode === 'STANDARD' ? (
+                      `Auto: Standard (${formatMoney(MILL_MIN_STANDARD_WEIGHT_KG)}–${formatMoney(MILL_MAX_STANDARD_WEIGHT_KG)} kg)`
+                    ) : autoMillLabour.mode === 'PRO_RATA' ? (
+                      `Auto: ${formTotalWeight} kg × ${profile.currency} ${autoMillLabour.perKgRate.toFixed(2)}/kg (Std ÷ 12,000)`
+                    ) : (
+                      `Add item weight to auto-calc (${profile.currency} ${autoMillLabour.perKgRate.toFixed(2)}/kg)`
+                    )}
+                  </span>
+                  {labourManuallyEdited && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLabourManuallyEdited(false);
+                        setLabourAmount(String(autoMillLabour.labour));
+                      }}
+                      className="text-[#D9381E] font-semibold hover:underline shrink-0 cursor-pointer"
+                    >
+                      Auto ({formatRs(autoMillLabour.labour, profile.currency)})
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1">
@@ -1553,12 +1872,10 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                     − Deduct
                   </button>
                 </div>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
+                <AmountInput
+                  allowDecimal={false}
                   value={prevBalAmount}
-                  onChange={(e) => setPrevBalAmount(e.target.value)}
+                  onValueChange={setPrevBalAmount}
                   placeholder="0"
                   className="w-full h-11 px-3 text-right text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
                 />
@@ -1802,13 +2119,24 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={onOpenStockBook}
-              className="h-9 px-4 rounded-full bg-[#FDB913] text-slate-900 font-bold text-xs tracking-wide hover:brightness-95 cursor-pointer whitespace-nowrap shrink-0"
-            >
-              STOCK BOOK
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenSteelMills && (
+                <button
+                  type="button"
+                  onClick={onOpenSteelMills}
+                  className="h-9 px-3.5 rounded-full bg-white text-[#D9381E] font-bold text-xs tracking-wide hover:bg-orange-50 cursor-pointer whitespace-nowrap"
+                >
+                  STEEL MILLS
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onOpenStockBook}
+                className="h-9 px-4 rounded-full bg-[#FDB913] text-slate-900 font-bold text-xs tracking-wide hover:brightness-95 cursor-pointer whitespace-nowrap"
+              >
+                STOCK BOOK
+              </button>
+            </div>
           </div>
 
           <div className="mt-4 flex items-center gap-6 overflow-x-auto text-sm font-medium">

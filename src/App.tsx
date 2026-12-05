@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   BarChart3,
   ChevronRight,
+  Factory,
   FilePlus2,
   Home,
   LayoutGrid,
@@ -13,7 +14,6 @@ import {
   ShoppingBag,
   Sparkles,
   Users,
-  Wallet,
   WifiOff,
 } from 'lucide-react';
 import { AllTransactionsView } from './components/AllTransactionsView.tsx';
@@ -21,14 +21,14 @@ import { BillBookViews } from './components/BillBookViews.tsx';
 import { CalculatorEntryScreen } from './components/CalculatorEntryScreen.tsx';
 import { ChoiceBottomSheet } from './components/ChoiceBottomSheet.tsx';
 import { FinancialViews } from './components/FinancialViews.tsx';
-import { NewEntryView } from './components/NewEntryView.tsx';
+import { makeEmptyNewEntryRow, NewEntryView } from './components/NewEntryView.tsx';
 import {
   BusinessProfileModal,
-  CashbookView,
   StockBookView,
 } from './components/KhataModules.tsx';
 import { PartyViews } from './components/PartyViews.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { SteelMillsView } from './components/SteelMillsView.tsx';
 import { VoiceAssistantPanel } from './components/VoiceAssistantPanel.tsx';
 import type {
   AiExtractedTransaction,
@@ -36,6 +36,7 @@ import type {
   BusinessProfile,
   ChatTurn,
   DashboardData,
+  NewEntryDraftState,
   PartySummary,
   PartyType,
 } from './types/accounting.ts';
@@ -50,11 +51,54 @@ type ScreenView =
   | 'party'
   | 'new-entry'
   | 'bills'
-  | 'cashbook'
   | 'stock'
+  | 'steel-mills'
   | 'transactions'
   | 'reports'
   | 'calculator';
+
+const NEW_ENTRY_DRAFT_KEY = 'ledgervoice_new_entry_draft_v1';
+
+function createFreshNewEntryDraft(): NewEntryDraftState {
+  return {
+    txDate: new Date().toISOString().slice(0, 10),
+    reference: '',
+    editingBatchRef: null,
+    rows: [
+      makeEmptyNewEntryRow(1),
+      makeEmptyNewEntryRow(2),
+      makeEmptyNewEntryRow(3),
+    ],
+  };
+}
+
+function loadInitialNewEntryDraft(): NewEntryDraftState {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return createFreshNewEntryDraft();
+    }
+    const raw = window.localStorage.getItem(NEW_ENTRY_DRAFT_KEY);
+    if (!raw) return createFreshNewEntryDraft();
+    const parsed = JSON.parse(raw) as Partial<NewEntryDraftState>;
+    if (!parsed || !Array.isArray(parsed.rows) || parsed.rows.length === 0) {
+      return createFreshNewEntryDraft();
+    }
+    return {
+      txDate: typeof parsed.txDate === 'string' && parsed.txDate ? parsed.txDate : new Date().toISOString().slice(0, 10),
+      reference: typeof parsed.reference === 'string' ? parsed.reference : '',
+      editingBatchRef: typeof parsed.editingBatchRef === 'string' ? parsed.editingBatchRef : null,
+      rows: parsed.rows.map((r, i) => ({
+        uid: typeof r?.uid === 'string' && r.uid ? r.uid : makeEmptyNewEntryRow(i + 1).uid,
+        partyId: typeof r?.partyId === 'string' ? r.partyId : '',
+        memo: typeof r?.memo === 'string' ? r.memo : '',
+        debit: typeof r?.debit === 'string' ? r.debit : '',
+        credit: typeof r?.credit === 'string' ? r.credit : '',
+      })),
+    };
+  } catch {
+    return createFreshNewEntryDraft();
+  }
+}
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenView>('home');
@@ -65,6 +109,20 @@ export default function App() {
   const [billEditId, setBillEditId] = useState<number | null>(null);
   const [billViewId, setBillViewId] = useState<number | null>(null);
   const [billCreateType, setBillCreateType] = useState<'BILL' | 'PURCHASE_BILL' | null>(null);
+  const [activeAqtRate, setActiveAqtRate] = useState<number | null>(null);
+  const [newEntryDraft, setNewEntryDraft] = useState<NewEntryDraftState>(() =>
+    loadInitialNewEntryDraft(),
+  );
+
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(NEW_ENTRY_DRAFT_KEY, JSON.stringify(newEntryDraft));
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [newEntryDraft]);
 
   // Choice Sheet -> Calculator Flow
   const [choiceSheet, setChoiceSheet] = useState<{
@@ -100,7 +158,16 @@ export default function App() {
   const refreshDashboard = useCallback(async () => {
     try {
       const res = await fetch('/api/dashboard');
-      if (!res.ok) throw new Error('Failed to load Khata dashboard.');
+      if (!res.ok) {
+        let serverErr = 'Failed to load Khata dashboard.';
+        try {
+          const errJson = (await res.json()) as { error?: string };
+          if (errJson?.error) serverErr = errJson.error;
+        } catch {
+          // ignore non-JSON error bodies
+        }
+        throw new Error(serverErr);
+      }
       let data = (await res.json()) as DashboardData;
 
       if (!initialSyncDoneRef.current) {
@@ -141,8 +208,8 @@ export default function App() {
     } catch (err) {
       setLoadError(
         err instanceof Error
-          ? `${err.message} Make sure the Node server is running via "npm run dev" at http://localhost:3000.`
-          : 'Could not reach backend server (/api/dashboard). Start the server with "npm run dev".',
+          ? `${err.message} Make sure the local Khata server (npm start or your Windows/NSSM service) is running on port 3000.`
+          : 'Could not reach backend server (/api/dashboard). Start the local server on port 3000.',
       );
     } finally {
       setLoadingDash(false);
@@ -347,9 +414,9 @@ export default function App() {
   }> = [
     { id: 'party', label: 'Party', icon: Users },
     { id: 'new-entry', label: 'New Entry', icon: ListPlus },
-    { id: 'cashbook', label: 'Cash', icon: Wallet },
     { id: 'stock', label: 'Stock', icon: Package },
     { id: 'bills', label: 'Bills', icon: Receipt },
+    { id: 'steel-mills', label: 'Steel Mills', icon: Factory },
     { id: 'transactions', label: 'All Entries', icon: LayoutGrid },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
   ];
@@ -359,7 +426,7 @@ export default function App() {
     { id: 'party', label: 'Party Khata', icon: Users },
     { id: 'new-entry', label: 'New Entry', icon: ListPlus },
     { id: 'bills', label: 'Bill Book', icon: Receipt },
-    { id: 'cashbook', label: 'Cashbook', icon: Wallet },
+    { id: 'steel-mills', label: 'Steel Mills', icon: Factory },
     { id: 'stock', label: 'Stock Book', icon: Package },
     { id: 'transactions', label: 'All Transactions', icon: LayoutGrid },
     { id: 'reports', label: 'Profit & Loss', icon: BarChart3 },
@@ -477,39 +544,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* CASHBOOK (Top of Home Page) */}
-                  <section className="space-y-2.5">
-                    <div className="flex items-center justify-between px-1">
-                      <h1 className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
-                        CASHBOOK
-                      </h1>
-                      <button
-                        type="button"
-                        onClick={() => navigateTo('cashbook')}
-                        className="text-xs font-semibold text-[#D9381E] hover:underline cursor-pointer"
-                      >
-                        Open Full Cashbook
-                      </button>
-                    </div>
-                    <CashbookView
-                      embedded
-                      profile={profile}
-                      entries={dashData?.cashbook ?? []}
-                      cashInHand={summary?.cash ?? 0}
-                      onOpenFullCashbook={() => navigateTo('cashbook')}
-                      onBackHome={() => navigateTo('home')}
-                      onAddEntry={async (payload) => {
-                        await apiPost('/api/cashbook', payload);
-                      }}
-                      onUpdateEntry={async (id, payload) => {
-                        await apiPut(`/api/cashbook/${id}`, payload);
-                      }}
-                      onDeleteEntry={async (id) => {
-                        await apiDelete(`/api/cashbook/${id}`);
-                      }}
-                    />
-                  </section>
-
                   {/* Quick Financial Strip */}
                   <section className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <button
@@ -534,12 +568,21 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => navigateTo('cashbook')}
+                      onClick={() => navigateTo('new-entry')}
                       className="col-span-2 sm:col-span-1 bg-white rounded-2xl border border-slate-200/80 p-3.5 text-left hover:border-orange-300 transition-colors cursor-pointer"
                     >
-                      <p className="text-xs text-slate-500">Cash in Hand</p>
-                      <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1">
-                        {formatRs(summary?.cash, profile.currency)}
+                      <p className="text-xs text-slate-500">B.F</p>
+                      <p
+                        className={`text-lg font-bold font-mono tabular-nums mt-1 ${
+                          (summary?.cash ?? 0) === 0
+                            ? 'text-slate-900'
+                            : (summary?.cash ?? 0) > 0
+                              ? 'text-[#0E8A3E]'
+                              : 'text-[#C62828]'
+                        }`}
+                      >
+                        {(summary?.cash ?? 0) < 0 ? '-' : ''}
+                        {formatRs(summary?.cash ?? 0, profile.currency)}
                       </p>
                     </button>
                     <button
@@ -629,7 +672,7 @@ export default function App() {
                           <div className="min-w-0">
                             <p className="text-sm font-bold text-slate-900">ALL TRANSACTIONS</p>
                             <p className="text-xs text-slate-600 truncate">
-                              Unified feed of Party, Bill & Cashbook entries
+                              Unified feed of Party &amp; Bill entries
                             </p>
                           </div>
                         </div>
@@ -747,17 +790,35 @@ export default function App() {
                 />
               )}
 
-              {/* NEW ENTRY (VOUCHER-STYLE PARTY DEBIT/CREDIT LIST) */}
+              {/* NEW ENTRY (VOUCHER-STYLE PARTY DEBIT/CREDIT LIST & SAVED VOUCHERS) */}
               {screen === 'new-entry' && (
                 <NewEntryView
                   profile={profile}
                   parties={dashData?.parties ?? []}
+                  partyTransactions={dashData?.party_transactions ?? []}
+                  draft={newEntryDraft}
+                  onChangeDraft={setNewEntryDraft}
+                  onResetDraft={() => setNewEntryDraft(createFreshNewEntryDraft())}
                   onBackHome={() => navigateTo('home')}
                   onOpenAllTransactions={() => navigateTo('transactions')}
                   onSaveBatch={async (payload: BatchPartyEntryPayload) => {
                     return await apiPost<{ batch_ref: string; count: number }>(
                       '/api/parties/batch-transactions',
                       payload,
+                    );
+                  }}
+                  onUpdateBatch={async (
+                    originalBatchRef: string,
+                    payload: BatchPartyEntryPayload,
+                  ) => {
+                    return await apiPut<{ batch_ref: string; count: number }>(
+                      `/api/parties/batch-transactions/${encodeURIComponent(originalBatchRef)}`,
+                      payload,
+                    );
+                  }}
+                  onDeleteBatch={async (batchRef: string) => {
+                    await apiDelete(
+                      `/api/parties/batch-transactions/${encodeURIComponent(batchRef)}`,
                     );
                   }}
                   onCreateParty={async (payload: {
@@ -807,6 +868,8 @@ export default function App() {
                   bills={dashData?.bills ?? []}
                   parties={dashData?.parties ?? []}
                   stockItems={dashData?.stock ?? []}
+                  steelMills={dashData?.steel_mills ?? []}
+                  activeAqtRate={activeAqtRate}
                   initialEditBillId={billEditId}
                   onClearInitialEdit={() => setBillEditId(null)}
                   initialViewBillId={billViewId}
@@ -815,6 +878,7 @@ export default function App() {
                   onClearInitialCreate={() => setBillCreateType(null)}
                   onBackHome={() => navigateTo('home')}
                   onOpenStockBook={() => navigateTo('stock')}
+                  onOpenSteelMills={() => navigateTo('steel-mills')}
                   onCreateBill={async (payload) => {
                     await apiPost('/api/bills', payload);
                   }}
@@ -835,21 +899,27 @@ export default function App() {
                 />
               )}
 
-              {/* CASHBOOK */}
-              {screen === 'cashbook' && (
-                <CashbookView
+              {/* STEEL MILLS */}
+              {screen === 'steel-mills' && (
+                <SteelMillsView
                   profile={profile}
-                  entries={dashData?.cashbook ?? []}
-                  cashInHand={summary?.cash ?? 0}
+                  mills={dashData?.steel_mills ?? []}
+                  bills={dashData?.bills ?? []}
                   onBackHome={() => navigateTo('home')}
-                  onAddEntry={async (payload) => {
-                    await apiPost('/api/cashbook', payload);
+                  onCreateMill={async (payload) => {
+                    await apiPost('/api/steel-mills', payload);
                   }}
-                  onUpdateEntry={async (id, payload) => {
-                    await apiPut(`/api/cashbook/${id}`, payload);
+                  onUpdateMill={async (id, payload) => {
+                    await apiPut(`/api/steel-mills/${id}`, payload);
                   }}
-                  onDeleteEntry={async (id) => {
-                    await apiDelete(`/api/cashbook/${id}`);
+                  onDeleteMill={async (id) => {
+                    await apiDelete(`/api/steel-mills/${id}`);
+                  }}
+                  onViewBill={(bid) => {
+                    setBillEditId(null);
+                    setBillCreateType(null);
+                    setBillViewId(bid);
+                    setScreen('bills');
                   }}
                 />
               )}
@@ -860,9 +930,14 @@ export default function App() {
                   profile={profile}
                   items={dashData?.stock ?? []}
                   bills={dashData?.bills ?? []}
+                  activeAqtRate={activeAqtRate}
+                  onChangeActiveAqtRate={setActiveAqtRate}
                   onBackHome={() => navigateTo('home')}
                   onCreateItem={async (payload) => {
                     await apiPost('/api/stock', payload);
+                  }}
+                  onUpdateItem={async (id, payload) => {
+                    await apiPut(`/api/stock/${id}`, payload);
                   }}
                   onDeleteItem={async (id) => {
                     await apiDelete(`/api/stock/${id}`);
@@ -886,12 +961,6 @@ export default function App() {
                   }}
                   onDeletePartyTx={async (txId) => {
                     await apiDelete(`/api/party-transactions/${txId}`);
-                  }}
-                  onUpdateCashbook={async (id, payload) => {
-                    await apiPut(`/api/cashbook/${id}`, payload);
-                  }}
-                  onDeleteCashbook={async (id) => {
-                    await apiDelete(`/api/cashbook/${id}`);
                   }}
                   onEditBill={openEditBillFromAnywhere}
                   onDeleteBill={async (id) => {

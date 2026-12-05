@@ -3,7 +3,6 @@ import { jsPDF } from 'jspdf';
 import type {
   BillView,
   BusinessProfile,
-  CashbookEntry,
   FinancialReports,
   JournalEntryView,
   PartySummary,
@@ -1156,69 +1155,6 @@ export async function downloadGeneralLedgerPdf(
   await renderHtmlToPdfAndSave(html, 'general-ledger-urdu.pdf');
 }
 
-export async function downloadCashbookPdf(
-  profile: BusinessProfile,
-  entries: CashbookEntry[],
-  totals: { cashIn: number; cashOut: number; net: number },
-): Promise<void> {
-  const currency = profile.currency || 'Rs';
-
-  const bodyHtml = `
-    <table>
-      <thead>
-        <tr>
-          <th style="width:95px;">تاریخ</th>
-          <th>تفصیل</th>
-          <th class="left" style="width:110px;">کیش آمد</th>
-          <th class="left" style="width:110px;">کیش خرچ</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${entries
-          .map(
-            (c) => `
-          <tr>
-            <td class="num">${esc(formatPdfDate(c.entry_date))}</td>
-            <td>${esc(c.memo || '—')}</td>
-            <td class="num green">${c.direction === 'IN' ? esc(formatMoney(c.amount)) : ''}</td>
-            <td class="num red">${c.direction === 'OUT' ? esc(formatMoney(c.amount)) : ''}</td>
-          </tr>`,
-          )
-          .join('')}
-      </tbody>
-    </table>
-    <div class="totals-box">
-      <div class="total-line">
-        <span>کل کیش آمد</span>
-        <span class="num green">${esc(formatRs(totals.cashIn, currency))}</span>
-      </div>
-      <div class="total-line">
-        <span>کل کیش خرچ</span>
-        <span class="num red">${esc(formatRs(totals.cashOut, currency))}</span>
-      </div>
-      <div class="grand-bar">
-        <span>خالص کیش بیلنس</span>
-        <span class="num">${esc(formatRs(totals.net, currency))}</span>
-      </div>
-    </div>
-  `;
-
-  const html = buildUrduDocumentHtml({
-    profile,
-    title: 'کیش بک رپورٹ',
-    meta: {
-      rightLabel: 'اندراجات:',
-      rightValue: `${entries.length} اندراجات`,
-      leftLabel: 'خالص کیش',
-      leftValue: formatRs(totals.net, currency),
-      leftSub: formatPdfDate(new Date().toISOString().slice(0, 10)),
-    },
-    bodyHtml,
-  });
-
-  await renderHtmlToPdfAndSave(html, 'cashbook-report-urdu.pdf');
-}
-
 export function getStockBillAssociations(
   item: StockItem,
   bills: BillView[],
@@ -1414,4 +1350,101 @@ export async function downloadStockItemPdf(
 
   const safeSlug = item.name.toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'item';
   await renderHtmlToPdfAndSave(html, `stock-${safeSlug}-urdu.pdf`);
+}
+
+export async function downloadNewEntryVoucherPdf(
+  profile: BusinessProfile,
+  voucher: {
+    batchRef: string;
+    txDate: string;
+    totalDebit: number;
+    totalCredit: number;
+    oldBf?: number;
+    newBf?: number;
+    rows: Array<{
+      party_name: string;
+      memo: string;
+      direction: 'GAVE' | 'GOT';
+      amount: number;
+    }>;
+  },
+): Promise<void> {
+  const currency = profile.currency || 'Rs';
+  const net = voucher.totalCredit - voucher.totalDebit;
+  const hasBf = typeof voucher.oldBf === 'number' && typeof voucher.newBf === 'number';
+  const fmtSigned = (n: number) => `${n < 0 ? '-' : ''}${formatRs(Math.abs(n), currency)}`;
+
+  const bodyHtml = `
+    <table>
+      <thead>
+        <tr>
+          <th class="center" style="width:36px;">#</th>
+          <th>پارٹی اکاؤنٹ</th>
+          <th>تفصیل</th>
+          <th class="left" style="width:125px;">بنام (آپ نے دیے)</th>
+          <th class="left" style="width:125px;">جمع (آپ نے لیے)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${voucher.rows
+          .map(
+            (r, idx) => `
+          <tr>
+            <td class="center num">${idx + 1}</td>
+            <td class="bold">${esc(r.party_name)}</td>
+            <td>${esc(r.memo || '—')}</td>
+            <td class="num red">${r.direction === 'GAVE' ? esc(formatRs(r.amount, currency)) : '—'}</td>
+            <td class="num green">${r.direction === 'GOT' ? esc(formatRs(r.amount, currency)) : '—'}</td>
+          </tr>`,
+          )
+          .join('')}
+      </tbody>
+    </table>
+    <div class="totals-box">
+      <div class="total-line">
+        <span>کل بنام (آپ نے دیے)</span>
+        <span class="num red">${esc(formatRs(voucher.totalDebit, currency))}</span>
+      </div>
+      <div class="total-line">
+        <span>کل جمع (آپ نے لیے)</span>
+        <span class="num green">${esc(formatRs(voucher.totalCredit, currency))}</span>
+      </div>
+      ${
+        hasBf
+          ? `<div class="total-line">
+        <span>${net === 0 ? 'خالص فرق (برابر)' : net > 0 ? 'خالص جمع (وصولی)' : 'خالص بنام (ادائیگی)'}</span>
+        <span class="num ${net >= 0 ? 'green' : 'red'}">${esc(fmtSigned(net))}</span>
+      </div>
+      <div class="total-line">
+        <span>پرانا بی ایف (Old B.F)</span>
+        <span class="num">${esc(fmtSigned(voucher.oldBf!))}</span>
+      </div>
+      <div class="grand-bar">
+        <span>نیا بی ایف (New BF)</span>
+        <span class="num">${esc(fmtSigned(voucher.newBf!))}</span>
+      </div>`
+          : `<div class="grand-bar">
+        <span>${net === 0 ? 'خالص فرق (برابر)' : net > 0 ? 'خالص جمع (وصولی)' : 'خالص بنام (ادائیگی)'}</span>
+        <span class="num">${esc(formatRs(Math.abs(net), currency))}</span>
+      </div>`
+      }
+    </div>
+  `;
+
+  const html = buildUrduDocumentHtml({
+    profile,
+    title: `نیو انٹری واؤچر — ${voucher.batchRef}`,
+    meta: {
+      rightLabel: 'واؤچر نمبر:',
+      rightValue: voucher.batchRef,
+      rightSub: `کل اندراجات: ${voucher.rows.length}`,
+      leftLabel: 'تاریخ',
+      leftValue: formatPdfDate(voucher.txDate),
+      leftSub: hasBf ? `Old B.F: ${fmtSigned(voucher.oldBf!)}` : undefined,
+    },
+    bodyHtml,
+  });
+
+  const safeRef = voucher.batchRef.toLowerCase().replace(/[^a-z0-9]+/gi, '-') || 'voucher';
+  await renderHtmlToPdfAndSave(html, `voucher-${safeRef}-urdu.pdf`);
 }

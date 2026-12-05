@@ -6,14 +6,14 @@ if not exist "node_modules" (
   echo Installing dependencies for first time...
   call npm install
   if errorlevel 1 (
-    echo Failed to install dependencies. Make sure Node.js v22+ is installed.
+    echo Failed to install dependencies. Make sure Node.js is installed.
     pause
     exit /b 1
   )
 )
 
-if not exist "dist\index.html" (
-  echo Building app for local production hosting...
+if not exist "dist\server.mjs" (
+  echo Building app and server bundle for local hosting...
   call npm run build
   if errorlevel 1 (
     echo Build failed.
@@ -27,6 +27,7 @@ echo Starting LedgerVoice Khata on http://localhost:3000
 echo Data file: "%~dp0accounting.db"
 echo Press Ctrl+C to stop the server.
 echo.
+set NODE_ENV=production
 start "" http://localhost:3000
-call npm start
+node dist\server.mjs
 pause

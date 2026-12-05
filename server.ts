@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -9,10 +9,29 @@ import { AccountingAgent } from './src/server/aiAgent.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url));
-const APP_ROOT = fs.existsSync(path.join(process.cwd(), 'package.json')) ? process.cwd() : SERVER_DIR;
+
+function resolveAppRoot(): string {
+  const candidates = [SERVER_DIR, process.cwd()];
+  for (const startDir of candidates) {
+    let dir = path.resolve(startDir);
+    for (let i = 0; i < 6; i++) {
+      if (fs.existsSync(path.join(dir, 'package.json'))) {
+        return dir;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  return SERVER_DIR;
+}
+
+const APP_ROOT = resolveAppRoot();
+dotenv.config({ path: path.join(APP_ROOT, '.env') });
 
 async function startServer() {
-  const ledger = new AccountingSystem(path.join(APP_ROOT, 'accounting.db'));
+  const dbPath = path.join(APP_ROOT, 'accounting.db');
+  const ledger = new AccountingSystem(dbPath);
   await ledger.init();
   const agent = new AccountingAgent(ledger);
 
@@ -35,8 +54,8 @@ async function startServer() {
         parties: ledger.getParties(),
         party_transactions: ledger.getPartyTransactions(),
         stock: ledger.getStockItems(),
+        steel_mills: ledger.getSteelMills(),
         bills: ledger.getBills(),
-        cashbook: ledger.getCashbookEntries(),
         staff: ledger.getStaffMembers(),
         staff_payments: ledger.getStaffPayments(),
         expenses: ledger.getExpenses(),
@@ -152,6 +171,32 @@ async function startServer() {
     }
   });
 
+  app.put('/api/parties/batch-transactions/:batchRef', (req, res) => {
+    try {
+      const batchRef = decodeURIComponent(req.params.batchRef || '');
+      const result = ledger.updatePartyBatchTransactions(batchRef, req.body ?? {});
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not update New Entry voucher.',
+      });
+    }
+  });
+
+  app.delete('/api/parties/batch-transactions/:batchRef', (req, res) => {
+    try {
+      const batchRef = decodeURIComponent(req.params.batchRef || '');
+      ledger.deletePartyBatchTransactions(batchRef);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not delete New Entry voucher.',
+      });
+    }
+  });
+
   app.post('/api/parties/:id/transactions', (req, res) => {
     try {
       const partyId = Number(req.params.id);
@@ -241,6 +286,23 @@ async function startServer() {
     }
   });
 
+  app.put('/api/stock/:id', (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, error: 'Invalid stock item ID.' });
+        return;
+      }
+      const item = ledger.updateStockItem(id, req.body ?? {});
+      res.json({ ok: true, item });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Could not update stock item.',
+      });
+    }
+  });
+
   app.post('/api/stock/:id/adjust', (req, res) => {
     try {
       const id = Number(req.params.id);
@@ -272,40 +334,48 @@ async function startServer() {
     }
   });
 
-  app.post('/api/cashbook', (req, res) => {
+  app.post('/api/steel-mills', (req, res) => {
     try {
-      const entry = ledger.recordCashbookEntry(req.body ?? {});
-      res.json({ ok: true, entry });
+      const mill = ledger.createSteelMill(req.body ?? {});
+      res.json({ ok: true, mill });
     } catch (err) {
       res.status(400).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Could not record cashbook entry.',
+        error: err instanceof Error ? err.message : 'Could not add steel mill.',
       });
     }
   });
 
-  app.put('/api/cashbook/:id', (req, res) => {
+  app.put('/api/steel-mills/:id', (req, res) => {
     try {
       const id = Number(req.params.id);
-      const entry = ledger.updateCashbookEntry(id, req.body ?? {});
-      res.json({ ok: true, entry });
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, error: 'Invalid steel mill ID.' });
+        return;
+      }
+      const mill = ledger.updateSteelMill(id, req.body ?? {});
+      res.json({ ok: true, mill });
     } catch (err) {
       res.status(400).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Could not update cashbook entry.',
+        error: err instanceof Error ? err.message : 'Could not update steel mill.',
       });
     }
   });
 
-  app.delete('/api/cashbook/:id', (req, res) => {
+  app.delete('/api/steel-mills/:id', (req, res) => {
     try {
       const id = Number(req.params.id);
-      ledger.deleteCashbookEntry(id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ ok: false, error: 'Invalid steel mill ID.' });
+        return;
+      }
+      ledger.deleteSteelMill(id);
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({
         ok: false,
-        error: err instanceof Error ? err.message : 'Could not delete cashbook entry.',
+        error: err instanceof Error ? err.message : 'Could not delete steel mill.',
       });
     }
   });
@@ -486,6 +556,7 @@ async function startServer() {
       process.env.DISABLE_HMR = 'true';
     }
     const vite = await createViteServer({
+      root: APP_ROOT,
       server: {
         middlewareMode: true,
         ws: { server: httpServer },
@@ -496,8 +567,18 @@ async function startServer() {
     app.use(vite.middlewares);
   }
 
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`Port ${PORT} is already in use. Stop any other running instance before starting the service.`);
+    } else {
+      console.error('HTTP server error:', err);
+    }
+    process.exit(1);
+  });
+
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`LedgerVoice Khata server listening on http://localhost:${PORT}`);
+    console.log(`App root: ${APP_ROOT} | Mode: ${shouldServeStatic ? 'production-static' : 'vite-dev'}`);
   });
 }
 

@@ -23,6 +23,7 @@ import type {
 } from '../types/accounting.ts';
 import { formatKhataDate, formatMoney, formatRs, getInitials } from '../utils/format.ts';
 import { downloadPartiesListPdf, downloadPartyLedgerPdf } from '../utils/pdfReports.ts';
+import { AmountInput } from './AmountInput.tsx';
 
 interface PartyViewsProps {
   profile: BusinessProfile;
@@ -782,12 +783,9 @@ export const PartyViews: React.FC<PartyViewsProps> = ({
                     <label className="block text-xs font-medium text-slate-600 mb-1">
                       Amount ({profile.currency})
                     </label>
-                    <input
-                      type="number"
-                      min="1"
-                      step="0.01"
+                    <AmountInput
                       value={txEditAmt}
-                      onChange={(e) => setTxEditAmt(e.target.value)}
+                      onValueChange={setTxEditAmt}
                       required
                       className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
                     />
@@ -1142,12 +1140,9 @@ export const PartyViews: React.FC<PartyViewsProps> = ({
                   <label className="block text-xs font-medium text-slate-600 mb-1">
                     Opening Balance
                   </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
+                  <AmountInput
                     value={newOpeningBal}
-                    onChange={(e) => setNewOpeningBal(e.target.value)}
+                    onValueChange={setNewOpeningBal}
                     placeholder="0"
                     className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
                   />

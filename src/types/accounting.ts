@@ -153,6 +153,21 @@ export interface BatchPartyEntryPayload {
   rows: BatchPartyEntryLine[];
 }
 
+export interface NewEntryRowDraft {
+  uid: string;
+  partyId: string;
+  memo: string;
+  debit: string;
+  credit: string;
+}
+
+export interface NewEntryDraftState {
+  txDate: string;
+  reference: string;
+  editingBatchRef: string | null;
+  rows: NewEntryRowDraft[];
+}
+
 export interface StockItem {
   id: number;
   name: string;
@@ -162,6 +177,13 @@ export interface StockItem {
   purchase_price: number;
   quantity: number;
   low_stock_alert: number;
+}
+
+export interface SteelMill {
+  id: number;
+  name: string;
+  standard_labour: number;
+  created_at: string;
 }
 
 export interface StockBillAssociation {
@@ -207,20 +229,6 @@ export interface BillView {
   notes: string;
   journal_entry_id: number | null;
   items: BillLineItem[];
-}
-
-export interface CashbookEntry {
-  id: number;
-  entry_date: string;
-  entry_time: string;
-  direction: 'IN' | 'OUT';
-  amount: number;
-  category: string;
-  party_id: number | null;
-  party_name: string;
-  payment_mode: 'CASH' | 'BANK' | 'QR' | 'POS';
-  memo: string;
-  journal_entry_id: number | null;
 }
 
 export interface StaffMember {
@@ -288,8 +296,8 @@ export interface DashboardData {
   parties: PartySummary[];
   party_transactions: PartyTransaction[];
   stock: StockItem[];
+  steel_mills: SteelMill[];
   bills: BillView[];
-  cashbook: CashbookEntry[];
   staff: StaffMember[];
   staff_payments: StaffPayment[];
   expenses: ExpenseEntry[];

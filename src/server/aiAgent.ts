@@ -268,7 +268,7 @@ export class AccountingAgent {
       const fmt = (n: number) =>
         `Rs ${Math.round(n).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
       return {
-        reply: `Monthly Summary (${pl.month}): Cash in Hand is ${fmt(s.cash)}, Month Sales are ${fmt(pl.total_sales)}, Month Purchases are ${fmt(pl.total_purchases)}, and Monthly Net Profit/Loss is ${fmt(pl.net_income)}.`,
+        reply: `Monthly Summary (${pl.month}): B.F is ${s.cash < 0 ? '-' : ''}${fmt(Math.abs(s.cash))}, Month Sales are ${fmt(pl.total_sales)}, Month Purchases are ${fmt(pl.total_purchases)}, and Monthly Net Profit/Loss is ${fmt(pl.net_income)}.`,
         toolsUsed,
       };
     }

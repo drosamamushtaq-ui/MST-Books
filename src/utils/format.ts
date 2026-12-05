@@ -11,6 +11,48 @@ export function formatRs(amount: number | undefined | null, currency = 'Rs'): st
   return `${currency} ${formatMoney(num)}`;
 }
 
+export function sanitizeAmountString(raw: string, allowDecimal = true): string {
+  const noCommas = String(raw ?? '').replace(/,/g, '');
+  if (!allowDecimal) {
+    return noCommas.replace(/\D/g, '');
+  }
+  let result = '';
+  let seenDot = false;
+  for (const ch of noCommas) {
+    if (ch >= '0' && ch <= '9') {
+      result += ch;
+    } else if (ch === '.' && !seenDot) {
+      seenDot = true;
+      result += ch;
+    }
+  }
+  return result;
+}
+
+export function formatIndianNumberString(raw: string): string {
+  const str = String(raw ?? '').replace(/,/g, '').trim();
+  if (!str) return '';
+
+  const sign = str.startsWith('-') ? '-' : '';
+  const unsigned = sign ? str.slice(1) : str;
+  const dotIdx = unsigned.indexOf('.');
+  const intPart = dotIdx >= 0 ? unsigned.slice(0, dotIdx) : unsigned;
+  const decPart = dotIdx >= 0 ? unsigned.slice(dotIdx) : '';
+
+  if (intPart.length <= 3) {
+    return `${sign}${intPart}${decPart}`;
+  }
+
+  const last3 = intPart.slice(-3);
+  const rest = intPart.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+  return `${sign}${rest},${last3}${decPart}`;
+}
+
+export function formatExpressionWithCommas(expr: string): string {
+  if (!expr) return '';
+  return expr.replace(/\d+(?:\.\d*)?|\.\d+/g, (tok) => formatIndianNumberString(tok));
+}
+
 export function formatKhataDate(isoDate: string): string {
   if (!isoDate) return '';
   const d = new Date(`${isoDate}T12:00:00`);

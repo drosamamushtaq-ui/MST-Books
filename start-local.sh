@@ -7,8 +7,8 @@ if [ ! -d "node_modules" ]; then
   npm install
 fi
 
-if [ ! -f "dist/index.html" ]; then
-  echo "Building app for local production hosting..."
+if [ ! -f "dist/server.mjs" ]; then
+  echo "Building app and server bundle for local hosting..."
   npm run build
 fi
 
@@ -18,4 +18,4 @@ echo "Database file: $(pwd)/accounting.db"
 echo "Press Ctrl+C to stop the server."
 echo ""
 
-npm start
+NODE_ENV=production node dist/server.mjs

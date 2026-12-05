@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronRight, Delete, Mic, MicOff, CornerDownLeft } from 'lucide-react';
 import type { StockItem } from '../types/accounting.ts';
-import { formatMoney } from '../utils/format.ts';
+import { formatExpressionWithCommas, formatMoney } from '../utils/format.ts';
 
 interface CalculatorEntryScreenProps {
   direction: 'GAVE' | 'GOT';
@@ -60,7 +60,40 @@ export const CalculatorEntryScreen: React.FC<CalculatorEntryScreenProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingNonCommaCaretRef = useRef<number | null>(null);
+
   const computedAmount = useMemo(() => evaluateExpression(expr), [expr]);
+  const formattedExpr = useMemo(() => formatExpressionWithCommas(expr), [expr]);
+
+  useLayoutEffect(() => {
+    if (pendingNonCommaCaretRef.current === null) return;
+    const el = amountInputRef.current;
+    const target = pendingNonCommaCaretRef.current;
+    pendingNonCommaCaretRef.current = null;
+    if (el && document.activeElement === el) {
+      let nextPos = formattedExpr.length;
+      if (target <= 0) {
+        nextPos = 0;
+      } else {
+        let seen = 0;
+        for (let i = 0; i < formattedExpr.length; i++) {
+          if (formattedExpr[i] !== ',') {
+            seen++;
+            if (seen >= target) {
+              nextPos = i + 1;
+              break;
+            }
+          }
+        }
+      }
+      try {
+        el.setSelectionRange(nextPos, nextPos);
+      } catch {
+        // Ignore selection errors
+      }
+    }
+  }, [formattedExpr]);
 
   const appendToken = useCallback((token: string) => {
     setError(null);
@@ -219,20 +252,66 @@ export const CalculatorEntryScreen: React.FC<CalculatorEntryScreenProps> = ({
             <div className="flex items-baseline gap-2 min-w-0 flex-1">
               <span className={`text-lg font-semibold shrink-0 ${accentText}`}>Rs</span>
               <input
+                ref={amountInputRef}
                 type="text"
                 inputMode="decimal"
                 autoComplete="off"
                 autoFocus
                 aria-label="Amount"
-                value={expr}
+                value={formattedExpr}
                 onChange={(e) => {
                   setError(null);
-                  const sanitized = e.target.value
+                  const raw = e.target.value;
+                  const selStart = e.target.selectionStart ?? raw.length;
+                  const sanitizedBefore = raw
+                    .slice(0, selStart)
+                    .replace(/,/g, '')
+                    .replace(/[^0-9+\-*/.%]/g, '');
+                  pendingNonCommaCaretRef.current = sanitizedBefore.length;
+                  const sanitized = raw
                     .replace(/,/g, '')
                     .replace(/[^0-9+\-*/.%]/g, '');
                   setExpr(sanitized);
                 }}
                 onKeyDown={(e) => {
+                  const el = e.currentTarget;
+                  const start = el.selectionStart;
+                  const end = el.selectionEnd;
+                  if (
+                    e.key === 'Backspace' &&
+                    start !== null &&
+                    end !== null &&
+                    start === end &&
+                    start > 0 &&
+                    formattedExpr[start - 1] === ','
+                  ) {
+                    e.preventDefault();
+                    const nonCommasBefore = formattedExpr
+                      .slice(0, start - 1)
+                      .replace(/,/g, '').length;
+                    if (nonCommasBefore > 0) {
+                      const idx = nonCommasBefore - 1;
+                      pendingNonCommaCaretRef.current = idx;
+                      setExpr((prev) => prev.slice(0, idx) + prev.slice(idx + 1));
+                    }
+                    return;
+                  }
+                  if (
+                    e.key === 'Delete' &&
+                    start !== null &&
+                    end !== null &&
+                    start === end &&
+                    start < formattedExpr.length &&
+                    formattedExpr[start] === ','
+                  ) {
+                    e.preventDefault();
+                    const nonCommasBefore = formattedExpr
+                      .slice(0, start)
+                      .replace(/,/g, '').length;
+                    pendingNonCommaCaretRef.current = nonCommasBefore;
+                    setExpr((prev) => prev.slice(0, nonCommasBefore) + prev.slice(nonCommasBefore + 1));
+                    return;
+                  }
                   if (e.key === '=' || e.key === 'Enter') {
                     e.preventDefault();
                     handleEquals();
@@ -504,7 +583,7 @@ export const CalculatorEntryScreen: React.FC<CalculatorEntryScreenProps> = ({
                   if (memory > 0) setExpr(String(memory));
                   else handleEquals();
                 }}
-                title={memory > 0 ? `Recall M=${memory}` : 'Evaluate'}
+                title={memory > 0 ? `Recall M=${formatMoney(memory)}` : 'Evaluate'}
                 className="row-span-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-900 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
               >
                 <CornerDownLeft className="w-5 h-5" />

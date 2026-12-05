@@ -15,6 +15,9 @@ interface PartyPickerFieldProps {
   onRequestNewParty?: () => void;
   compact?: boolean;
   ariaLabel?: string;
+  inputDataCell?: string;
+  onNavigate?: (direction: 'left' | 'right' | 'up' | 'down') => void;
+  onAfterPick?: () => void;
 }
 
 const CATEGORY_LABELS: Record<PartyType, string> = {
@@ -83,6 +86,9 @@ export const PartyPickerField: React.FC<PartyPickerFieldProps> = ({
   onRequestNewParty,
   compact = false,
   ariaLabel = 'Select Party Account',
+  inputDataCell,
+  onNavigate,
+  onAfterPick,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -205,7 +211,11 @@ export const PartyPickerField: React.FC<PartyPickerFieldProps> = ({
     onChange(nextId);
     setQuery('');
     setOpen(false);
-    inputRef.current?.blur();
+    if (onAfterPick) {
+      onAfterPick();
+    } else if (!onNavigate) {
+      inputRef.current?.blur();
+    }
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -222,7 +232,17 @@ export const PartyPickerField: React.FC<PartyPickerFieldProps> = ({
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (!open) {
+        if (onNavigate) {
+          onNavigate('down');
+          return;
+        }
         openDropdown();
+        return;
+      }
+      if (filteredParties.length === 0 && onNavigate) {
+        setOpen(false);
+        setQuery('');
+        onNavigate('down');
         return;
       }
       setActiveIndex((prev) =>
@@ -230,17 +250,66 @@ export const PartyPickerField: React.FC<PartyPickerFieldProps> = ({
       );
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
+      if (!open) {
+        if (onNavigate) {
+          onNavigate('up');
+          return;
+        }
+        openDropdown();
+        return;
+      }
+      if ((activeIndex === 0 || filteredParties.length === 0) && !query.trim() && onNavigate) {
+        setOpen(false);
+        setQuery('');
+        onNavigate('up');
+        return;
+      }
       setActiveIndex((prev) => Math.max(prev - 1, 0));
+    } else if (e.key === 'ArrowLeft') {
+      if (onNavigate) {
+        const el = e.currentTarget;
+        const start = el.selectionStart ?? 0;
+        const end = el.selectionEnd ?? 0;
+        const len = el.value.length;
+        const atStart = start === 0 && end === 0;
+        const allSelected = len > 0 && start === 0 && end === len;
+        if (!open || atStart || allSelected) {
+          e.preventDefault();
+          setOpen(false);
+          setQuery('');
+          onNavigate('left');
+        }
+      }
+    } else if (e.key === 'ArrowRight') {
+      if (onNavigate) {
+        const el = e.currentTarget;
+        const start = el.selectionStart ?? 0;
+        const end = el.selectionEnd ?? 0;
+        const len = el.value.length;
+        const atEnd = start === len && end === len;
+        const allSelected = len > 0 && start === 0 && end === len;
+        if (!open || atEnd || allSelected) {
+          e.preventDefault();
+          setOpen(false);
+          setQuery('');
+          onNavigate('right');
+        }
+      }
     } else if (e.key === 'Enter') {
       if (open && filteredParties.length > 0) {
         e.preventDefault();
         const chosen = filteredParties[Math.min(activeIndex, filteredParties.length - 1)];
         if (chosen) handlePick(String(chosen.id));
+      } else if (!open && onNavigate) {
+        e.preventDefault();
+        onNavigate('right');
       }
     } else if (e.key === 'Escape') {
       setOpen(false);
       setQuery('');
-      inputRef.current?.blur();
+      if (!onNavigate) {
+        inputRef.current?.blur();
+      }
     } else if (e.key === 'Tab') {
       setOpen(false);
       setQuery('');
@@ -283,6 +352,7 @@ export const PartyPickerField: React.FC<PartyPickerFieldProps> = ({
             aria-expanded={open}
             aria-autocomplete="list"
             aria-label={ariaLabel}
+            data-entry-cell={inputDataCell}
             value={inputValue}
             placeholder={inputPlaceholder}
             onFocus={openDropdown}

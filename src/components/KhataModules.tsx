@@ -18,431 +18,49 @@ import type {
   AccountBalance,
   BillView,
   BusinessProfile,
-  CashbookEntry,
   ExpenseEntry,
   StaffMember,
   StaffPayment,
   StockItem,
 } from '../types/accounting.ts';
-import { formatKhataDate, formatRs } from '../utils/format.ts';
+import { formatKhataDate, formatMoney, formatRs } from '../utils/format.ts';
 import {
-  downloadCashbookPdf,
   downloadStockItemPdf,
   downloadStockPdf,
   getStockBillAssociations,
 } from '../utils/pdfReports.ts';
-
-// ---------------- CASHBOOK ----------------
-interface CashbookViewProps {
-  profile: BusinessProfile;
-  entries: CashbookEntry[];
-  cashInHand: number;
-  embedded?: boolean;
-  onOpenFullCashbook?: () => void;
-  onBackHome: () => void;
-  onAddEntry: (payload: {
-    direction: 'IN' | 'OUT';
-    amount: number;
-    category: string;
-    payment_mode: 'CASH' | 'BANK' | 'QR' | 'POS';
-    account_code: string;
-    memo: string;
-    entry_date: string;
-  }) => Promise<void>;
-  onUpdateEntry: (
-    id: number,
-    payload: {
-      direction: 'IN' | 'OUT';
-      amount: number;
-      category: string;
-      payment_mode: 'CASH' | 'BANK' | 'QR' | 'POS';
-      memo: string;
-      entry_date: string;
-    },
-  ) => Promise<void>;
-  onDeleteEntry: (id: number) => Promise<void>;
-}
-
-export const CashbookView: React.FC<CashbookViewProps> = ({
-  profile,
-  entries,
-  cashInHand,
-  embedded = false,
-  onOpenFullCashbook,
-  onBackHome,
-  onAddEntry,
-  onUpdateEntry,
-  onDeleteEntry,
-}) => {
-  const [modalDir, setModalDir] = useState<'IN' | 'OUT' | null>(null);
-  const [editingEntryId, setEditingEntryId] = useState<number | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
-  const [amount, setAmount] = useState('');
-  const [memo, setMemo] = useState('');
-  const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
-  const [saving, setSaving] = useState(false);
-
-  const totals = useMemo(() => {
-    let cashIn = 0;
-    let cashOut = 0;
-    for (const e of entries) {
-      if (e.direction === 'IN') cashIn += e.amount;
-      else cashOut += e.amount;
-    }
-    return { cashIn, cashOut, net: cashIn - cashOut };
-  }, [entries]);
-
-  const cashBal = cashInHand;
-
-  const openModal = (dir: 'IN' | 'OUT') => {
-    setEditingEntryId(null);
-    setModalDir(dir);
-    setAmount('');
-    setMemo('');
-    setEntryDate(new Date().toISOString().slice(0, 10));
-  };
-
-  const openEditModal = (entry: CashbookEntry) => {
-    setEditingEntryId(entry.id);
-    setModalDir(entry.direction);
-    setAmount(String(entry.amount));
-    setMemo(entry.memo);
-    setEntryDate(entry.entry_date);
-  };
-
-  const handleConfirmDelete = async (id: number) => {
-    setDeletingId(id);
-    try {
-      await onDeleteEntry(id);
-      setConfirmDeleteId(null);
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!modalDir || !(Number(amount) > 0)) return;
-    const defaultLabel = modalDir === 'IN' ? 'Cash In' : 'Cash Out';
-    setSaving(true);
-    try {
-      if (editingEntryId !== null) {
-        await onUpdateEntry(editingEntryId, {
-          direction: modalDir,
-          amount: Number(amount),
-          category: defaultLabel,
-          payment_mode: 'CASH',
-          memo: memo.trim() || defaultLabel,
-          entry_date: entryDate,
-        });
-      } else {
-        await onAddEntry({
-          direction: modalDir,
-          amount: Number(amount),
-          category: defaultLabel,
-          payment_mode: 'CASH',
-          account_code: modalDir === 'IN' ? '4000' : '5400',
-          memo: memo.trim() || defaultLabel,
-          entry_date: entryDate,
-        });
-      }
-      setModalDir(null);
-      setEditingEntryId(null);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className={embedded ? 'space-y-3' : 'space-y-4 pb-20 lg:pb-6'}>
-      <div className="rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-xs">
-        <div
-          className={`khata-gradient text-white px-4 flex items-center justify-between gap-2 ${
-            embedded ? 'pt-3.5 pb-10' : 'pt-4 pb-12'
-          }`}
-        >
-          <div className="flex items-center gap-2 min-w-0">
-            {!embedded && (
-              <button
-                type="button"
-                onClick={onBackHome}
-                className="w-10 h-10 -ml-1 rounded-full flex items-center justify-center hover:bg-white/15 cursor-pointer shrink-0"
-              >
-                <ArrowLeft className="w-5 h-5" />
-              </button>
-            )}
-            <div className="flex items-center gap-2 min-w-0">
-              {embedded && <Wallet className="w-5 h-5 shrink-0 text-white/95" />}
-              <h2 className={`${embedded ? 'text-base sm:text-lg' : 'text-xl'} font-bold font-display truncate`}>
-                Cashbook
-              </h2>
-            </div>
-          </div>
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="text-right">
-              <p className="text-[11px] text-white/80">Cash in Hand</p>
-              <p className="text-sm font-bold font-mono tabular-nums">{formatRs(cashBal, profile.currency)}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => downloadCashbookPdf(profile, entries, totals)}
-              className="h-9 px-3.5 rounded-full bg-white text-[#D9381E] font-bold text-xs inline-flex items-center gap-1.5 hover:bg-orange-50 cursor-pointer shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              PDF
-            </button>
-            {embedded && onOpenFullCashbook && (
-              <button
-                type="button"
-                onClick={onOpenFullCashbook}
-                className="h-9 px-3 rounded-full bg-white/15 hover:bg-white/25 text-white font-semibold text-xs cursor-pointer shrink-0"
-              >
-                Full View
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="px-4 -mt-7 pb-3.5">
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-3 sm:p-3.5 grid grid-cols-3 gap-2 text-center">
-            <div>
-              <p className="text-[11px] text-slate-500">Cash In</p>
-              <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#0E8A3E]">
-                {formatRs(totals.cashIn, profile.currency)}
-              </p>
-            </div>
-            <div className="border-x border-slate-200">
-              <p className="text-[11px] text-slate-500">Cash Out</p>
-              <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-[#C62828]">
-                {formatRs(totals.cashOut, profile.currency)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] text-slate-500">Net Cashbook</p>
-              <p className="text-sm sm:text-base font-bold font-mono tabular-nums text-slate-900">
-                {formatRs(totals.net, profile.currency)}
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={() => openModal('OUT')}
-          className={`${embedded ? 'h-11' : 'h-12'} rounded-full bg-[#C62828] hover:bg-[#A61E1E] text-white font-bold text-sm shadow-sm cursor-pointer`}
-        >
-          − CASH OUT
-        </button>
-        <button
-          type="button"
-          onClick={() => openModal('IN')}
-          className={`${embedded ? 'h-11' : 'h-12'} rounded-full bg-[#0E8A3E] hover:bg-[#0B7132] text-white font-bold text-sm shadow-sm cursor-pointer`}
-        >
-          + CASH IN
-        </button>
-      </div>
-
-      <div
-        className={`bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 ${
-          embedded ? 'max-h-[360px] overflow-y-auto' : 'overflow-hidden'
-        }`}
-      >
-        {entries.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-500">No cashbook entries yet.</div>
-        ) : (
-          entries.map((c) => {
-            const isConfirming = confirmDeleteId === c.id;
-            return (
-              <div key={c.id} className="px-4 py-3.5 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 truncate">{c.memo}</p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {formatKhataDate(c.entry_date)} · {c.entry_time}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="text-right">
-                    <p
-                      className={`text-sm font-bold font-mono tabular-nums ${
-                        c.direction === 'IN' ? 'text-[#0E8A3E]' : 'text-[#C62828]'
-                      }`}
-                    >
-                      {c.direction === 'IN' ? '+' : '-'} {formatRs(c.amount, profile.currency)}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(c)}
-                      title="Edit Cashbook Entry"
-                      className="w-8 h-8 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    {isConfirming ? (
-                      <>
-                        <button
-                          type="button"
-                          disabled={deletingId === c.id}
-                          onClick={() => void handleConfirmDelete(c.id)}
-                          className="h-8 px-2 rounded-lg bg-red-600 text-white text-[11px] font-bold cursor-pointer"
-                        >
-                          {deletingId === c.id ? '...' : 'Delete'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="h-8 px-1.5 text-[11px] text-slate-500 cursor-pointer"
-                        >
-                          No
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(c.id)}
-                        title="Delete Cashbook Entry"
-                        className="w-8 h-8 rounded-lg bg-red-50 hover:bg-red-100 text-[#C62828] flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
-
-      {modalDir && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={() => {
-            setModalDir(null);
-            setEditingEntryId(null);
-          }}
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={submit}
-            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
-          >
-            <div
-              className={`px-5 py-4 text-white flex items-center justify-between ${
-                modalDir === 'IN' ? 'bg-[#0E8A3E]' : 'bg-[#C62828]'
-              }`}
-            >
-              <h3 className="text-base font-bold font-display">
-                {editingEntryId !== null
-                  ? modalDir === 'IN'
-                    ? 'Edit Cash In Entry'
-                    : 'Edit Cash Out Entry'
-                  : modalDir === 'IN'
-                    ? 'Record Cash In'
-                    : 'Record Cash Out'}
-              </h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setModalDir(null);
-                  setEditingEntryId(null);
-                }}
-                className="cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Amount ({profile.currency})</label>
-                  <input
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
-                    required
-                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">Date</label>
-                  <input
-                    type="date"
-                    value={entryDate}
-                    onChange={(e) => setEntryDate(e.target.value)}
-                    className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
-                  />
-                </div>
-              </div>
-              {editingEntryId !== null && (
-                <div className="grid grid-cols-2 gap-2">
-                  {(['IN', 'OUT'] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setModalDir(d)}
-                      className={`h-9 rounded-xl text-xs font-bold border cursor-pointer ${
-                        modalDir === d
-                          ? d === 'IN'
-                            ? 'bg-[#0E8A3E] border-[#0E8A3E] text-white'
-                            : 'bg-[#C62828] border-[#C62828] text-white'
-                          : 'bg-slate-50 border-slate-200 text-slate-700'
-                      }`}
-                    >
-                      {d === 'IN' ? 'Cash In (+)' : 'Cash Out (−)'}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Memo</label>
-                <input
-                  type="text"
-                  value={memo}
-                  onChange={(e) => setMemo(e.target.value)}
-                  placeholder="Enter details..."
-                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={saving}
-                className={`w-full h-11 rounded-full text-white text-xs font-bold cursor-pointer ${
-                  modalDir === 'IN' ? 'bg-[#0E8A3E]' : 'bg-[#C62828]'
-                }`}
-              >
-                {saving ? 'SAVING...' : editingEntryId !== null ? 'UPDATE ENTRY' : 'SAVE ENTRY'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-    </div>
-  );
-};
+import {
+  computeAqtAdjustedSaleRate,
+  getAqtStandardRate,
+  getItemStandardRate,
+  isAqtItemName,
+  isAqtLinkedItemName,
+} from '../utils/stockRates.ts';
+import { AmountInput } from './AmountInput.tsx';
 
 // ---------------- STOCK BOOK ----------------
 interface StockBookViewProps {
   profile: BusinessProfile;
   items: StockItem[];
   bills: BillView[];
+  activeAqtRate: number | null;
+  onChangeActiveAqtRate: (rate: number | null) => void;
   onBackHome: () => void;
   onCreateItem: (payload: {
     name: string;
     sku?: string;
-    unit: string;
+    unit?: string;
     sale_price?: number;
     purchase_price?: number;
     quantity?: number;
   }) => Promise<void>;
+  onUpdateItem: (
+    id: number,
+    payload: {
+      name?: string;
+      sale_price?: number;
+    },
+  ) => Promise<void>;
   onDeleteItem: (id: number) => Promise<void>;
 }
 
@@ -450,17 +68,32 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
   profile,
   items,
   bills,
+  activeAqtRate,
+  onChangeActiveAqtRate,
   onBackHome,
   onCreateItem,
+  onUpdateItem,
   onDeleteItem,
 }) => {
   const [search, setSearch] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [name, setName] = useState('');
-  const [unit, setUnit] = useState('Pcs');
+  const [newSalePrice, setNewSalePrice] = useState('');
+  const [editingItem, setEditingItem] = useState<StockItem | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editSalePrice, setEditSalePrice] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
+
+  const aqtStandardRate = useMemo(() => getAqtStandardRate(items), [items]);
+  const hasAqtOrLinked = useMemo(
+    () => items.some((i) => isAqtItemName(i.name) || isAqtLinkedItemName(i.name)),
+    [items],
+  );
+  const aqtDelta =
+    activeAqtRate !== null && activeAqtRate > 0 ? activeAqtRate - aqtStandardRate : 0;
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -510,13 +143,37 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const parsedSale = Number(newSalePrice || 0) || 0;
     await onCreateItem({
       name: name.trim(),
-      unit: unit.trim() || 'Pcs',
+      sale_price: Math.max(0, parsedSale),
     });
     setName('');
-    setUnit('Pcs');
+    setNewSalePrice('');
     setAddOpen(false);
+  };
+
+  const openEditModal = (item: StockItem) => {
+    const std = getItemStandardRate(item.name, items, item.id);
+    setEditingItem(item);
+    setEditName(item.name);
+    setEditSalePrice(std > 0 ? String(std) : '');
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItem || !editName.trim()) return;
+    setSavingEdit(true);
+    try {
+      const parsedRate = Number(editSalePrice || 0) || 0;
+      await onUpdateItem(editingItem.id, {
+        name: editName.trim(),
+        sale_price: Math.max(0, parsedRate),
+      });
+      setEditingItem(null);
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   const handleConfirmDelete = async (id: number) => {
@@ -606,6 +263,51 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
         </div>
       </div>
 
+      {hasAqtOrLinked && (
+        <div className="bg-[#FFF6F2] rounded-2xl border border-[#FCD6C6] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <p className="text-xs font-bold text-[#D9381E]">
+              AQT Sale Rate Benchmark (Standard: {formatRs(aqtStandardRate, profile.currency)})
+            </p>
+            <p className="text-[11px] text-slate-600">
+              Change AQT rate for today&apos;s sales — Nigger, AT, Chaant &amp; Bora automatically shift by the same difference.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <AmountInput
+              value={activeAqtRate !== null && activeAqtRate > 0 ? String(activeAqtRate) : ''}
+              onValueChange={(nextVal) => {
+                const parsed = Number(nextVal || 0) || 0;
+                onChangeActiveAqtRate(parsed > 0 ? parsed : null);
+              }}
+              placeholder={formatMoney(aqtStandardRate)}
+              className="w-32 h-9 px-3 text-right text-sm font-mono font-bold bg-white border border-[#FCD6C6] rounded-xl focus:outline-none focus:border-[#EE5A24]"
+            />
+            {aqtDelta !== 0 && (
+              <span
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold ${
+                  aqtDelta > 0
+                    ? 'bg-emerald-50 text-[#0E8A3E] border border-emerald-200'
+                    : 'bg-red-50 text-[#C62828] border border-red-200'
+                }`}
+              >
+                {aqtDelta > 0 ? '+' : '-'}
+                {formatRs(Math.abs(aqtDelta), profile.currency)}
+              </span>
+            )}
+            {activeAqtRate !== null && (
+              <button
+                type="button"
+                onClick={() => onChangeActiveAqtRate(null)}
+                className="h-9 px-2.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <div className="relative">
         <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
@@ -630,6 +332,17 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
             const purchasedAmt = info?.purchasedAmt ?? 0;
             const soldQty = info?.soldQty ?? 0;
             const soldAmt = info?.soldAmt ?? 0;
+            const stdRate = getItemStandardRate(item.name, items, item.id);
+            const activeSaleRate = computeAqtAdjustedSaleRate(
+              item.name,
+              items,
+              activeAqtRate,
+              item.id,
+            );
+            const isLinked = isAqtLinkedItemName(item.name);
+            const isAqt = isAqtItemName(item.name);
+            const showAdjustedBadge =
+              (isAqt || isLinked) && aqtDelta !== 0 && activeSaleRate > 0 && activeSaleRate !== stdRate;
 
             return (
               <div
@@ -646,12 +359,28 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
                         <p className="text-sm sm:text-base font-bold text-slate-900 truncate">
                           {item.name}
                         </p>
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-semibold text-slate-700">
-                          {item.unit}
-                        </span>
                         <span className="px-2 py-0.5 rounded-md bg-orange-50 text-[11px] font-mono font-bold text-[#D9381E]">
-                          Stock: {Number(item.quantity.toFixed(2))} {item.unit}
+                          Stock: {Number(item.quantity.toFixed(2))}
                         </span>
+                        {stdRate > 0 ? (
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[11px] font-mono font-semibold text-slate-700">
+                            Std Rate: {formatRs(stdRate, profile.currency)}
+                          </span>
+                        ) : isLinked ? (
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(item)}
+                            className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                          >
+                            Set Std Rate
+                          </button>
+                        ) : null}
+                        {showAdjustedBadge && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[11px] font-mono font-bold text-[#0E8A3E]">
+                            Sale Rate: {formatRs(activeSaleRate, profile.currency)} (
+                            {aqtDelta > 0 ? `+${formatMoney(aqtDelta)}` : `-${formatMoney(Math.abs(aqtDelta))}`})
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 mt-1">
                         <span>
@@ -671,6 +400,15 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(item)}
+                      title="Edit Item / Standard Rate"
+                      className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Rate
+                    </button>
                     <button
                       type="button"
                       disabled={downloadingPdfKey === `item-${item.id}`}
@@ -748,14 +486,14 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Unit</label>
-                <input
-                  type="text"
-                  value={unit}
-                  onChange={(e) => setUnit(e.target.value)}
-                  placeholder="Bag, Ctn, Pcs"
-                  required
-                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Standard Sale Rate ({profile.currency}) — Optional
+                </label>
+                <AmountInput
+                  value={newSalePrice}
+                  onValueChange={setNewSalePrice}
+                  placeholder="0"
+                  className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
                 />
               </div>
               <button
@@ -763,6 +501,58 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
                 className="w-full h-11 rounded-full khata-gradient text-white text-xs font-bold cursor-pointer"
               >
                 SAVE ITEM
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editingItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => setEditingItem(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden"
+          >
+            <div className="khata-gradient text-white px-5 py-4 flex items-center justify-between">
+              <h3 className="text-base font-bold font-display">Edit {editingItem.name}</h3>
+              <button type="button" onClick={() => setEditingItem(null)} className="cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Item Name</label>
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  required
+                  className="w-full h-10 px-3 text-sm border border-slate-300 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  Standard Sale Rate ({profile.currency})
+                </label>
+                <AmountInput
+                  value={editSalePrice}
+                  onValueChange={setEditSalePrice}
+                  placeholder="0"
+                  className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="w-full h-11 rounded-full khata-gradient text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {savingEdit ? 'SAVING...' : 'UPDATE ITEM'}
               </button>
             </div>
           </form>
@@ -949,10 +739,9 @@ export const StaffView: React.FC<StaffViewProps> = ({
                 placeholder="Phone"
                 className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
               />
-              <input
-                type="number"
+              <AmountInput
                 value={salary}
-                onChange={(e) => setSalary(e.target.value)}
+                onValueChange={setSalary}
                 placeholder="Monthly Salary (Rs)"
                 required
                 className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
@@ -979,6 +768,7 @@ export const StaffView: React.FC<StaffViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             onSubmit={async (e) => {
               e.preventDefault();
+              if (!(Number(payAmt) > 0)) return;
               await onPayStaff(payTarget.id, {
                 amount: Number(payAmt),
                 payment_type: payType,
@@ -1004,11 +794,9 @@ export const StaffView: React.FC<StaffViewProps> = ({
                 <option value="ADVANCE">Cash Advance</option>
                 <option value="BONUS">Bonus</option>
               </select>
-              <input
-                type="number"
-                min="1"
+              <AmountInput
                 value={payAmt}
-                onChange={(e) => setPayAmt(e.target.value)}
+                onValueChange={setPayAmt}
                 required
                 className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
               />
@@ -1134,6 +922,7 @@ export const ExpenseView: React.FC<ExpenseViewProps> = ({
             onClick={(e) => e.stopPropagation()}
             onSubmit={async (e) => {
               e.preventDefault();
+              if (!(Number(amount) > 0)) return;
               const selectedAcc = expenseAccounts.find((a) => a.code === accountCode);
               await onAddExpense({
                 expense_date: expDate,
@@ -1173,12 +962,9 @@ export const ExpenseView: React.FC<ExpenseViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">Amount ({profile.currency})</label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="0.01"
+                  <AmountInput
                     value={amount}
-                    onChange={(e) => setAmount(e.target.value)}
+                    onValueChange={setAmount}
                     required
                     className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
                   />
@@ -1317,12 +1103,9 @@ export const PaymentCollectModal: React.FC<PaymentCollectModalProps> = ({
             <label className="block text-xs font-medium text-slate-600 mb-1">
               Amount Received ({profile.currency})
             </label>
-            <input
-              type="number"
-              min="1"
-              step="0.01"
+            <AmountInput
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onValueChange={setAmount}
               placeholder="0.00"
               required
               className="w-full h-11 px-3.5 text-base font-mono font-bold border border-slate-300 rounded-xl"

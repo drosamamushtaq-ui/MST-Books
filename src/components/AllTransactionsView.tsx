@@ -14,6 +14,7 @@ import {
 import type { BusinessProfile, UnifiedTransaction } from '../types/accounting.ts';
 import { formatKhataDate, formatMoney, formatRs } from '../utils/format.ts';
 import { downloadAllTransactionsPdf } from '../utils/pdfReports.ts';
+import { AmountInput } from './AmountInput.tsx';
 
 interface AllTransactionsViewProps {
   profile: BusinessProfile;
@@ -26,18 +27,6 @@ interface AllTransactionsViewProps {
     payload: { direction: 'GAVE' | 'GOT'; amount: number; tx_date: string; memo: string },
   ) => Promise<void>;
   onDeletePartyTx: (txId: number) => Promise<void>;
-  onUpdateCashbook: (
-    id: number,
-    payload: {
-      direction: 'IN' | 'OUT';
-      amount: number;
-      category: string;
-      payment_mode: 'CASH' | 'BANK' | 'QR' | 'POS';
-      memo: string;
-      entry_date: string;
-    },
-  ) => Promise<void>;
-  onDeleteCashbook: (id: number) => Promise<void>;
   onEditBill: (billId: number) => void;
   onDeleteBill: (billId: number) => Promise<void>;
 }
@@ -50,13 +39,11 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
   onSelectParty,
   onUpdatePartyTx,
   onDeletePartyTx,
-  onUpdateCashbook,
-  onDeleteCashbook,
   onEditBill,
   onDeleteBill,
 }) => {
   const [search, setSearch] = useState('');
-  const [typeFilter, setTypeFilter] = useState<'ALL' | 'GAVE' | 'GOT' | 'BILL' | 'CASH'>('ALL');
+  const [typeFilter, setTypeFilter] = useState<'ALL' | 'GAVE' | 'GOT' | 'BILL'>('ALL');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
@@ -72,14 +59,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
     memo: string;
   } | null>(null);
 
-  const [editingCashTx, setEditingCashTx] = useState<{
-    id: number;
-    direction: 'IN' | 'OUT';
-    amount: string;
-    memo: string;
-    entry_date: string;
-  } | null>(null);
-
   const [savingEdit, setSavingEdit] = useState(false);
 
   const filtered = useMemo(() => {
@@ -88,7 +67,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
       if (typeFilter === 'GAVE' && tx.direction !== 'GAVE') return false;
       if (typeFilter === 'GOT' && tx.direction !== 'GOT') return false;
       if (typeFilter === 'BILL' && tx.source_type !== 'BILL') return false;
-      if (typeFilter === 'CASH' && tx.source_type !== 'CASH') return false;
       if (startDate && tx.date < startDate) return false;
       if (endDate && tx.date > endDate) return false;
       if (!q) return true;
@@ -119,16 +97,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
       onEditBill(tx.bill_id);
       return;
     }
-    if (tx.source_type === 'CASH' && tx.source_id) {
-      setEditingCashTx({
-        id: tx.source_id,
-        direction: tx.direction === 'GOT' ? 'IN' : 'OUT',
-        amount: String(tx.amount),
-        memo: tx.memo,
-        entry_date: tx.date,
-      });
-      return;
-    }
     if (tx.source_id) {
       setEditingPartyTx({
         txId: tx.source_id,
@@ -146,8 +114,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
     try {
       if (tx.source_type === 'BILL' && tx.bill_id) {
         await onDeleteBill(tx.bill_id);
-      } else if (tx.source_type === 'CASH' && tx.source_id) {
-        await onDeleteCashbook(tx.source_id);
       } else if (tx.source_id) {
         await onDeletePartyTx(tx.source_id);
       }
@@ -171,28 +137,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
         memo: editingPartyTx.memo.trim() || 'Ledger entry',
       });
       setEditingPartyTx(null);
-    } finally {
-      setSavingEdit(false);
-    }
-  };
-
-  const submitCashEdit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingCashTx) return;
-    const amt = parseFloat(editingCashTx.amount);
-    if (!Number.isFinite(amt) || amt <= 0) return;
-    const defaultLabel = editingCashTx.direction === 'IN' ? 'Cash In' : 'Cash Out';
-    setSavingEdit(true);
-    try {
-      await onUpdateCashbook(editingCashTx.id, {
-        direction: editingCashTx.direction,
-        amount: amt,
-        category: defaultLabel,
-        payment_mode: 'CASH',
-        memo: editingCashTx.memo.trim() || defaultLabel,
-        entry_date: editingCashTx.entry_date,
-      });
-      setEditingCashTx(null);
     } finally {
       setSavingEdit(false);
     }
@@ -243,7 +187,7 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
               value={typeFilter}
               onChange={(e) =>
                 setTypeFilter(
-                  e.target.value as 'ALL' | 'GAVE' | 'GOT' | 'BILL' | 'CASH',
+                  e.target.value as 'ALL' | 'GAVE' | 'GOT' | 'BILL',
                 )
               }
               aria-label="Filter transactions"
@@ -253,7 +197,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
               <option value="GAVE">You Gave</option>
               <option value="GOT">You Got</option>
               <option value="BILL">Bills</option>
-              <option value="CASH">Cashbook</option>
             </select>
           </div>
 
@@ -493,13 +436,10 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-600">Amount *</label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
+                  <AmountInput
                     required
                     value={editingPartyTx.amount}
-                    onChange={(e) => setEditingPartyTx({ ...editingPartyTx, amount: e.target.value })}
+                    onValueChange={(nextVal) => setEditingPartyTx({ ...editingPartyTx, amount: nextVal })}
                     className="mt-1 w-full h-11 px-3 rounded-xl border border-slate-300 text-sm font-mono"
                   />
                 </div>
@@ -544,101 +484,6 @@ export const AllTransactionsView: React.FC<AllTransactionsViewProps> = ({
         </div>
       )}
 
-      {/* Edit Cashbook Entry Modal */}
-      {editingCashTx && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <form
-            onSubmit={submitCashEdit}
-            className="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden"
-          >
-            <div className="khata-gradient text-white px-5 py-4 flex items-center justify-between">
-              <h3 className="text-base font-bold">Edit Cashbook Entry</h3>
-              <button
-                type="button"
-                onClick={() => setEditingCashTx(null)}
-                className="w-8 h-8 rounded-full hover:bg-white/15 flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-3.5">
-              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => setEditingCashTx({ ...editingCashTx, direction: 'IN' })}
-                  className={`h-9 rounded-lg text-xs font-bold cursor-pointer ${
-                    editingCashTx.direction === 'IN'
-                      ? 'bg-[#0E8A3E] text-white shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  Cash IN
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingCashTx({ ...editingCashTx, direction: 'OUT' })}
-                  className={`h-9 rounded-lg text-xs font-bold cursor-pointer ${
-                    editingCashTx.direction === 'OUT'
-                      ? 'bg-[#D9381E] text-white shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  Cash OUT
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Amount *</label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    required
-                    value={editingCashTx.amount}
-                    onChange={(e) => setEditingCashTx({ ...editingCashTx, amount: e.target.value })}
-                    className="mt-1 w-full h-11 px-3 rounded-xl border border-slate-300 text-sm font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-600">Date *</label>
-                  <input
-                    type="date"
-                    required
-                    value={editingCashTx.entry_date}
-                    onChange={(e) => setEditingCashTx({ ...editingCashTx, entry_date: e.target.value })}
-                    className="mt-1 w-full h-11 px-3 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="text-xs font-semibold text-slate-600">Memo</label>
-                <input
-                  type="text"
-                  value={editingCashTx.memo}
-                  onChange={(e) => setEditingCashTx({ ...editingCashTx, memo: e.target.value })}
-                  className="mt-1 w-full h-11 px-3 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-              <div className="flex gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setEditingCashTx(null)}
-                  className="flex-1 h-11 rounded-xl border border-slate-200 text-sm font-semibold text-slate-600 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingEdit}
-                  className="flex-1 h-11 rounded-xl khata-gradient text-white font-bold text-sm cursor-pointer disabled:opacity-60"
-                >
-                  {savingEdit ? 'Saving...' : 'Update Cash Entry'}
-                </button>
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
     </div>
   );
 };
