@@ -65,6 +65,7 @@ export interface BillMutationPayload {
   mill_name?: string;
   vehicle_number?: string;
   labour_amount?: number;
+  cutting_amount?: number;
   previous_balance?: number;
   total_override?: number;
   notes?: string;
@@ -137,12 +138,21 @@ function getBillLabel(billType: BillView['bill_type']): string {
 
 function getBillLabelUrdu(billType: BillView['bill_type']): string {
   if (billType === 'PURCHASE_BILL') return 'خریداری بل';
-  return 'بل';
+  return 'فروخت بل';
 }
 
+const DEFAULT_CUTTING_RATE_PER_MANN = 150;
+const CUTTING_RATE_PRESETS = [100, 150] as const;
+const KG_PER_MANN = 37.324;
+
 function computeLineAmount(weightKg: number, rate: number, rateUnit: 'KG' | 'MANN'): number {
-  const effectiveQty = rateUnit === 'MANN' ? weightKg / 37.324 : weightKg;
+  const effectiveQty = rateUnit === 'MANN' ? weightKg / KG_PER_MANN : weightKg;
   return Math.round(effectiveQty * rate);
+}
+
+function calculateCuttingAmount(totalWeightKg: number, ratePerMann: number): number {
+  if (!(totalWeightKg > 0) || !(ratePerMann > 0)) return 0;
+  return Math.round((totalWeightKg / KG_PER_MANN) * ratePerMann);
 }
 
 function getPriorPartyBalance(party: PartySummary | undefined, editingBill: BillView | null): number {
@@ -238,6 +248,10 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
   const [showItemAdder, setShowItemAdder] = useState(false);
   const [labourAmount, setLabourAmount] = useState('0');
   const [labourManuallyEdited, setLabourManuallyEdited] = useState(false);
+  const [includeCutting, setIncludeCutting] = useState(false);
+  const [cuttingRate, setCuttingRate] = useState(String(DEFAULT_CUTTING_RATE_PER_MANN));
+  const [cuttingAmount, setCuttingAmount] = useState('0');
+  const [cuttingManuallyEdited, setCuttingManuallyEdited] = useState(false);
   const [prevBalMode, setPrevBalMode] = useState<'ADD' | 'DEDUCT'>('ADD');
   const [prevBalAmount, setPrevBalAmount] = useState('0');
   const [manualAmount, setManualAmount] = useState('');
@@ -335,9 +349,24 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     [labourAmount],
   );
 
+  const effectiveCuttingRate = useMemo(
+    () => Math.max(0, Number(cuttingRate || 0) || 0),
+    [cuttingRate],
+  );
+
+  const autoCuttingAmount = useMemo(
+    () => calculateCuttingAmount(formTotalWeight, effectiveCuttingRate),
+    [formTotalWeight, effectiveCuttingRate],
+  );
+
+  const formCutting = useMemo(
+    () => (includeCutting ? Math.round(Math.max(0, Number(cuttingAmount || 0) || 0)) : 0),
+    [includeCutting, cuttingAmount],
+  );
+
   const formCurrentBillTotal = useMemo(
-    () => Math.round(formItemsSubtotal + formLabour),
-    [formItemsSubtotal, formLabour],
+    () => Math.round(formItemsSubtotal + formLabour + formCutting),
+    [formItemsSubtotal, formLabour, formCutting],
   );
 
   const formSignedPrevBalance = useMemo(() => {
@@ -479,6 +508,14 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     setLabourAmount(String(calc.labour));
   };
 
+  useEffect(() => {
+    if (mode !== 'form' || !includeCutting || cuttingManuallyEdited) return;
+    const nextStr = String(autoCuttingAmount);
+    if (cuttingAmount !== nextStr) {
+      setCuttingAmount(nextStr);
+    }
+  }, [mode, includeCutting, cuttingManuallyEdited, autoCuttingAmount, cuttingAmount]);
+
   const openCreate = (targetType?: 'BILL' | 'PURCHASE_BILL') => {
     const chosenType = targetType ?? billTab;
     const initialAqt =
@@ -499,6 +536,10 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     setShowItemAdder(false);
     setLabourAmount('0');
     setLabourManuallyEdited(false);
+    setIncludeCutting(false);
+    setCuttingRate(String(DEFAULT_CUTTING_RATE_PER_MANN));
+    setCuttingAmount('0');
+    setCuttingManuallyEdited(false);
     setPrevBalMode('ADD');
     setPrevBalAmount('0');
     setManualAmount('');
@@ -553,12 +594,46 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     setLabourManuallyEdited(
       existingAuto ? savedLabour !== existingAuto.labour : false,
     );
+    const savedCutting = Math.round(bill.cutting_amount ?? 0);
+    const hasCutting = savedCutting > 0;
+    setIncludeCutting(hasCutting);
+    setCuttingAmount(hasCutting ? String(savedCutting) : '0');
+    if (hasCutting) {
+      if (savedCutting === calculateCuttingAmount(bill.total_weight, 150)) {
+        setCuttingRate('150');
+        setCuttingManuallyEdited(false);
+      } else if (savedCutting === calculateCuttingAmount(bill.total_weight, 100)) {
+        setCuttingRate('100');
+        setCuttingManuallyEdited(false);
+      } else if (bill.total_weight > 0) {
+        const inferred = Math.round((savedCutting * KG_PER_MANN) / bill.total_weight);
+        if (inferred > 0 && calculateCuttingAmount(bill.total_weight, inferred) === savedCutting) {
+          setCuttingRate(String(inferred));
+          setCuttingManuallyEdited(false);
+        } else {
+          setCuttingRate(String(DEFAULT_CUTTING_RATE_PER_MANN));
+          setCuttingManuallyEdited(true);
+        }
+      } else {
+        setCuttingRate(String(DEFAULT_CUTTING_RATE_PER_MANN));
+        setCuttingManuallyEdited(true);
+      }
+    } else {
+      setCuttingRate(String(DEFAULT_CUTTING_RATE_PER_MANN));
+      setCuttingManuallyEdited(false);
+    }
     const savedPrev = Number(bill.previous_balance ?? 0);
     setPrevBalMode(savedPrev < 0 ? 'DEDUCT' : 'ADD');
     setPrevBalAmount(String(Math.round(Math.abs(savedPrev))));
     setManualAmount(
       bill.items.length === 0
-        ? String(Math.max(0, bill.subtotal || bill.total - (bill.labour_amount || 0)))
+        ? String(
+            Math.max(
+              0,
+              bill.subtotal ||
+                bill.total - (bill.labour_amount || 0) - (bill.cutting_amount || 0),
+            ),
+          )
         : '',
     );
     setNotes(bill.notes || '');
@@ -790,6 +865,7 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
         mill_name: millName.trim(),
         vehicle_number: vehicleNumber.trim(),
         labour_amount: formLabour,
+        cutting_amount: formCutting,
         previous_balance: formSignedPrevBalance,
         total_override: items.length === 0 ? formItemsSubtotal : undefined,
         notes: notes.trim(),
@@ -833,11 +909,16 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
     const docTitle = getBillLabel(viewingBill.bill_type);
     const docTitleUrdu = getBillLabelUrdu(viewingBill.bill_type);
     const partyLabel = viewingBill.bill_type === 'PURCHASE_BILL' ? 'Purchase From:' : 'Bill To:';
-    const partyLabelUrdu = viewingBill.bill_type === 'PURCHASE_BILL' ? 'خریداری از:' : 'بل بنام:';
+    const partyLabelUrdu = viewingBill.bill_type === 'PURCHASE_BILL' ? 'سپلائر کا نام:' : 'پارٹی کا نام:';
     const itemsSubtotal = Math.round(
       viewingBill.subtotal > 0
         ? viewingBill.subtotal
-        : Math.max(0, viewingBill.total - viewingBill.labour_amount),
+        : Math.max(
+            0,
+            viewingBill.total -
+              viewingBill.labour_amount -
+              (viewingBill.cutting_amount || 0),
+          ),
     );
     const totalWeight = viewingBill.items.reduce((acc, it) => acc + Number(it.qty || 0), 0);
     const prevBal = Math.round(Number(viewingBill.previous_balance || 0));
@@ -1073,6 +1154,14 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                   </span>
                 </div>
               )}
+              {(viewingBill.cutting_amount ?? 0) > 0 && (
+                <div className="flex justify-between text-xs text-slate-700 px-2">
+                  <span>Cutting</span>
+                  <span className="font-mono tabular-nums font-semibold text-slate-900">
+                    + {formatRs(viewingBill.cutting_amount, profile.currency)}
+                  </span>
+                </div>
+              )}
 
               <div className="flex items-center justify-between px-2 pt-1 pb-2 border-b border-[#FCD6C6]">
                 <span className="text-sm font-bold text-slate-900">Current Bill Total</span>
@@ -1128,16 +1217,6 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
         >
           <div className="h-2.5 bg-[#EE5A24]" />
           <div className="p-6 space-y-5">
-            <header className="border-b border-[#FCD6C6] pb-3 text-right">
-              <h3 className="text-xl font-bold text-[#D9381E]">{profile.business_name}</h3>
-              {profile.phone && (
-                <p dir="ltr" className="text-sm font-bold text-slate-900 text-right">
-                  {profile.phone}
-                </p>
-              )}
-              {profile.address && <p className="text-xs text-slate-600">{profile.address}</p>}
-            </header>
-
             <div className="text-center">
               <span className="inline-block px-6 py-1 rounded-full bg-[#FFF6F2] border border-[#FCD6C6] text-lg font-bold text-[#D9381E]">
                 {docTitleUrdu}
@@ -1160,8 +1239,8 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                 )}
               </div>
               <div className="text-left">
-                <p className="text-xs text-slate-500">
-                  {docTitleUrdu} نمبر # {viewingBill.bill_number}
+                <p className="text-xs text-slate-600">
+                  بل نمبر # <span dir="ltr">{viewingBill.bill_number}</span>
                 </p>
                 <p dir="ltr" className="text-sm font-bold text-slate-900">
                   {formatDisplayDate(viewingBill.bill_date)}
@@ -1169,11 +1248,11 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
               </div>
             </div>
 
-            <table className="w-full text-xs border-collapse border border-[#FCD6C6]">
+            <table className="w-full text-xs border-collapse border border-[#FCD6C6] leading-relaxed">
               <thead>
                 <tr className="bg-[#EE5A24] text-white">
-                  <th className="p-2 border border-[#EE5A24] text-center">#</th>
-                  <th className="p-2 border border-[#EE5A24] text-right">آئٹم / تفصیل</th>
+                  <th className="p-2 border border-[#EE5A24] text-center">نمبر</th>
+                  <th className="p-2 border border-[#EE5A24] text-right">آئٹم کا نام</th>
                   <th className="p-2 border border-[#EE5A24] text-left">وزن (کلو)</th>
                   <th className="p-2 border border-[#EE5A24] text-left">ریٹ</th>
                   <th className="p-2 border border-[#EE5A24] text-left">رقم</th>
@@ -1184,11 +1263,18 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                   <tr key={idx} className={idx % 2 === 1 ? 'bg-[#FFF6F2]' : 'bg-white'}>
                     <td className="p-2 border border-[#FCD6C6] text-center">{row.index}</td>
                     <td className="p-2 border border-[#FCD6C6] font-bold">{row.name}</td>
-                    <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left">
-                      {row.weight > 0 ? `${Number(row.weight.toFixed(3))} کلو` : '—'}
+                    <td className="p-2 border border-[#FCD6C6] text-left">
+                      {row.weight > 0 ? (
+                        <>
+                          <span dir="ltr" className="font-bold">{Number(row.weight.toFixed(3))}</span> کلو
+                        </>
+                      ) : (
+                        '—'
+                      )}
                     </td>
-                    <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left">
-                      {formatMoney(row.rate)} {row.rateUnit === 'MANN' ? 'فی من' : 'فی کلو'}
+                    <td className="p-2 border border-[#FCD6C6] text-left">
+                      <span dir="ltr" className="font-bold">{formatMoney(row.rate)}</span>{' '}
+                      {row.rateUnit === 'MANN' ? 'فی من' : 'فی کلو'}
                     </td>
                     <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left font-bold">
                       {formatMoney(row.amount)}
@@ -1201,10 +1287,10 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                   <td colSpan={2} className="p-2 border border-[#FCD6C6]">
                     کل وزن
                   </td>
-                  <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left">
-                    {Number(totalWeight.toFixed(3))} کلو
+                  <td className="p-2 border border-[#FCD6C6] text-left">
+                    <span dir="ltr">{Number(totalWeight.toFixed(3))}</span> کلو
                   </td>
-                  <td className="p-2 border border-[#FCD6C6]">اشیاء کا کل</td>
+                  <td className="p-2 border border-[#FCD6C6]">مال کی کل رقم</td>
                   <td dir="ltr" className="p-2 border border-[#FCD6C6] text-left">
                     {formatRs(itemsSubtotal, profile.currency)}
                   </td>
@@ -1215,9 +1301,17 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
             <div className="border-t-2 border-[#EE5A24] pt-3 space-y-1.5 text-sm">
               {viewingBill.labour_amount > 0 && (
                 <div className="flex justify-between">
-                  <span>مزدوری (Labour)</span>
+                  <span>مزدوری</span>
                   <span dir="ltr" className="font-bold">
                     + {formatRs(viewingBill.labour_amount, profile.currency)}
+                  </span>
+                </div>
+              )}
+              {(viewingBill.cutting_amount ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <span>کٹنگ</span>
+                  <span dir="ltr" className="font-bold">
+                    + {formatRs(viewingBill.cutting_amount, profile.currency)}
                   </span>
                 </div>
               )}
@@ -1227,28 +1321,28 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
               </div>
               {prevBal !== 0 && (
                 <div className="flex justify-between">
-                  <span>سابقہ بیلنس ({prevBal > 0 ? 'جمع' : 'منفی / کٹوتی'})</span>
+                  <span>پچھلا بقایا ({prevBal > 0 ? 'جمع' : 'منفی'})</span>
                   <span dir="ltr" className="font-bold">
                     {prevBal > 0 ? '+' : '-'} {formatRs(Math.abs(prevBal), profile.currency)}
                   </span>
                 </div>
               )}
               <div className="flex justify-between items-center bg-[#FFF6F2] border border-[#FCD6C6] rounded-lg px-3 py-2 font-bold text-[#D9381E] text-base">
-                <span>کل میزان (Grand Total)</span>
+                <span>کل مجموعی رقم</span>
                 <span dir="ltr">
                   {grandTotal < 0 ? '-' : ''}
                   {formatRs(Math.abs(grandTotal), profile.currency)}
                 </span>
               </div>
               <p className="text-xs font-semibold text-[#D9381E] text-right pt-1">
-                کل میزان لفظوں میں: {grandTotal < 0 ? 'منفی ' : ''}
+                رقم لفظوں میں: {grandTotal < 0 ? 'منفی ' : ''}
                 {amountToUrduWords(grandTotal)}
               </p>
             </div>
 
             <div>
               <p className="text-xs font-bold text-[#D9381E] border-b border-[#EE5A24] pb-1">
-                تفصیلات
+                نوٹ / تفصیل
               </p>
               <p className="text-xs pt-1.5">{viewingBill.notes || '—'}</p>
             </div>
@@ -1795,52 +1889,175 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
             </div>
           )}
 
-          {/* Labour + Previous Balance (Replaces Discount & Tax) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="space-y-1">
-              <div className="relative">
-                <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
-                  Labour (مزدوری)
-                </label>
-                <AmountInput
-                  value={labourAmount}
-                  onValueChange={(nextVal) => {
-                    setLabourAmount(nextVal);
-                    if (matchedSteelMill) {
-                      setLabourManuallyEdited(true);
-                    }
-                  }}
-                  placeholder="0"
-                  className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
-                />
-              </div>
-              {matchedSteelMill && autoMillLabour && (
-                <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
-                  <span className="text-slate-600">
-                    {labourManuallyEdited ? (
-                      'Custom labour (differs from mill auto-calc)'
-                    ) : autoMillLabour.mode === 'STANDARD' ? (
-                      `Auto: Standard (${formatMoney(MILL_MIN_STANDARD_WEIGHT_KG)}–${formatMoney(MILL_MAX_STANDARD_WEIGHT_KG)} kg)`
-                    ) : autoMillLabour.mode === 'PRO_RATA' ? (
-                      `Auto: ${formTotalWeight} kg × ${profile.currency} ${autoMillLabour.perKgRate.toFixed(2)}/kg (Std ÷ 12,000)`
-                    ) : (
-                      `Add item weight to auto-calc (${profile.currency} ${autoMillLabour.perKgRate.toFixed(2)}/kg)`
+          {/* Labour + Cutting + Previous Balance (Replaces Discount & Tax) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <div className="relative">
+                  <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500">
+                    Labour (مزدوری)
+                  </label>
+                  <AmountInput
+                    value={labourAmount}
+                    onValueChange={(nextVal) => {
+                      setLabourAmount(nextVal);
+                      if (matchedSteelMill) {
+                        setLabourManuallyEdited(true);
+                      }
+                    }}
+                    placeholder="0"
+                    className="w-full h-11 px-3.5 text-sm font-mono bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-[#EE5A24]"
+                  />
+                </div>
+                {matchedSteelMill && autoMillLabour && (
+                  <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+                    <span className="text-slate-600">
+                      {labourManuallyEdited ? (
+                        'Custom labour (differs from mill auto-calc)'
+                      ) : autoMillLabour.mode === 'STANDARD' ? (
+                        `Auto: Standard (${formatMoney(MILL_MIN_STANDARD_WEIGHT_KG)}–${formatMoney(MILL_MAX_STANDARD_WEIGHT_KG)} kg)`
+                      ) : autoMillLabour.mode === 'PRO_RATA' ? (
+                        `Auto: ${formTotalWeight} kg × ${profile.currency} ${autoMillLabour.perKgRate.toFixed(2)}/kg (Std ÷ 12,000)`
+                      ) : (
+                        `Add item weight to auto-calc (${profile.currency} ${autoMillLabour.perKgRate.toFixed(2)}/kg)`
+                      )}
+                    </span>
+                    {labourManuallyEdited && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLabourManuallyEdited(false);
+                          setLabourAmount(String(autoMillLabour.labour));
+                        }}
+                        className="text-[#D9381E] font-semibold hover:underline shrink-0 cursor-pointer"
+                      >
+                        Auto ({formatRs(autoMillLabour.labour, profile.currency)})
+                      </button>
                     )}
+                  </div>
+                )}
+              </div>
+
+              {/* Cutting (کٹنگ - optional per Mann rate: 100, 150, or custom changeable rate) */}
+              <div className="space-y-1.5">
+                <div className="relative flex items-center gap-2">
+                  <label className="absolute -top-2 left-3 px-1.5 bg-white text-[11px] font-medium text-slate-500 z-10">
+                    Cutting (کٹنگ · {profile.currency} {formatMoney(effectiveCuttingRate)}/Mann)
+                  </label>
+                  <AmountInput
+                    value={includeCutting ? cuttingAmount : ''}
+                    onValueChange={(nextVal) => {
+                      setIncludeCutting(true);
+                      setCuttingAmount(nextVal);
+                      setCuttingManuallyEdited(true);
+                    }}
+                    placeholder={autoCuttingAmount > 0 ? formatMoney(autoCuttingAmount) : '0'}
+                    className={`w-full h-11 px-3.5 text-sm font-mono border rounded-xl focus:outline-none focus:border-[#EE5A24] ${
+                      includeCutting
+                        ? 'bg-white border-slate-300 text-slate-900 font-semibold'
+                        : 'bg-slate-50 border-slate-200 text-slate-500'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (includeCutting) {
+                        setIncludeCutting(false);
+                        setCuttingManuallyEdited(false);
+                        setCuttingAmount('0');
+                      } else {
+                        setIncludeCutting(true);
+                        setCuttingManuallyEdited(false);
+                        setCuttingAmount(String(autoCuttingAmount));
+                      }
+                    }}
+                    className={`h-11 px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer ${
+                      includeCutting
+                        ? 'bg-[#0E8A3E] border-[#0E8A3E] text-white hover:bg-[#0B7132]'
+                        : 'bg-[#FFF6F2] border-[#FCD6C6] text-[#D9381E] hover:bg-[#FFEEE6]'
+                    }`}
+                  >
+                    {includeCutting ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Added</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Add</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Cutting Rate Selector: 100 / 150 presets + editable custom rate */}
+                <div className="flex flex-wrap items-center gap-1.5 px-1">
+                  <span className="text-[11px] font-medium text-slate-500">Rate/Mann:</span>
+                  {CUTTING_RATE_PRESETS.map((preset) => {
+                    const isSelected = effectiveCuttingRate === preset && !cuttingManuallyEdited;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setCuttingRate(String(preset));
+                          setCuttingManuallyEdited(false);
+                          setIncludeCutting(true);
+                          setCuttingAmount(String(calculateCuttingAmount(formTotalWeight, preset)));
+                        }}
+                        className={`h-7 px-2.5 rounded-lg border text-[11px] font-mono font-bold transition-colors cursor-pointer ${
+                          isSelected && includeCutting
+                            ? 'bg-[#EE5A24] border-[#EE5A24] text-white'
+                            : isSelected
+                              ? 'bg-[#FFF6F2] border-[#EE5A24] text-[#D9381E]'
+                              : 'bg-white border-slate-300 text-slate-700 hover:border-[#EE5A24]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                  <div className="relative flex items-center">
+                    <AmountInput
+                      value={cuttingRate}
+                      onValueChange={(nextRate) => {
+                        setCuttingRate(nextRate);
+                        setCuttingManuallyEdited(false);
+                        setIncludeCutting(true);
+                        const numRate = Math.max(0, Number(nextRate || 0) || 0);
+                        setCuttingAmount(String(calculateCuttingAmount(formTotalWeight, numRate)));
+                      }}
+                      placeholder="Rate"
+                      aria-label="Custom Cutting Rate per Mann"
+                      className="w-20 h-7 px-2 text-[11px] font-mono font-semibold bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-[#EE5A24]"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+                  <span className="text-slate-500">
+                    {formTotalWeight > 0
+                      ? `${(formTotalWeight / KG_PER_MANN).toFixed(2)} Mann × ${profile.currency} ${formatMoney(effectiveCuttingRate)} = ${formatRs(
+                          autoCuttingAmount,
+                          profile.currency,
+                        )}${includeCutting ? '' : ' · Not added'}`
+                      : `${profile.currency} ${formatMoney(effectiveCuttingRate)} per Mann (${KG_PER_MANN} kg) · Optional`}
                   </span>
-                  {labourManuallyEdited && (
+                  {includeCutting && cuttingManuallyEdited && (
                     <button
                       type="button"
                       onClick={() => {
-                        setLabourManuallyEdited(false);
-                        setLabourAmount(String(autoMillLabour.labour));
+                        setCuttingManuallyEdited(false);
+                        setCuttingAmount(String(autoCuttingAmount));
                       }}
                       className="text-[#D9381E] font-semibold hover:underline shrink-0 cursor-pointer"
                     >
-                      Auto ({formatRs(autoMillLabour.labour, profile.currency)})
+                      Auto ({formatRs(autoCuttingAmount, profile.currency)})
                     </button>
                   )}
                 </div>
-              )}
+              </div>
             </div>
 
             <div className="space-y-1">
@@ -1933,6 +2150,14 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                 <span>Labour (+)</span>
                 <span className="font-mono tabular-nums font-semibold text-slate-900">
                   + {formatRs(formLabour, profile.currency)}
+                </span>
+              </div>
+            )}
+            {formCutting > 0 && (
+              <div className="flex justify-between text-slate-600">
+                <span>Cutting (+)</span>
+                <span className="font-mono tabular-nums font-semibold text-slate-900">
+                  + {formatRs(formCutting, profile.currency)}
                 </span>
               </div>
             )}
@@ -2329,6 +2554,11 @@ export const BillBookViews: React.FC<BillBookViewsProps> = ({
                     {b.labour_amount > 0 && (
                       <span className="px-2 py-0.5 rounded-md bg-slate-100 text-[10px] font-semibold text-slate-600">
                         Labour +{formatRs(b.labour_amount, profile.currency)}
+                      </span>
+                    )}
+                    {(b.cutting_amount ?? 0) > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-orange-50 border border-orange-100 text-[10px] font-semibold text-[#D9381E]">
+                        Cutting +{formatRs(b.cutting_amount, profile.currency)}
                       </span>
                     )}
                   </div>

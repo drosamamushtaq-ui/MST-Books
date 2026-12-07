@@ -22,6 +22,11 @@ function esc(value: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+function numSpan(value: unknown, extraClass = ''): string {
+  const cls = extraClass ? `num ${extraClass}` : 'num';
+  return `<span class="${cls}">${esc(value)}</span>`;
+}
+
 function formatPdfDate(isoDate: string): string {
   if (!isoDate) return '';
   const parts = isoDate.split('-');
@@ -33,17 +38,29 @@ function formatPdfDate(isoDate: string): string {
 
 function partyTypeUrdu(t: string): string {
   if (t === 'SUPPLIER') return 'سپلائر';
-  if (t === 'BOTH') return 'گاہک و سپلائر';
+  if (t === 'BOTH') return 'گاہک اور سپلائر';
   if (t === 'OTHER') return 'دیگر';
   if (t === 'INVESTOR') return 'سرمایہ کار';
-  if (t === 'EXPENSE') return 'اخراجات';
+  if (t === 'EXPENSE') return 'خرچہ';
   if (t === 'BANK') return 'بینک';
   return 'گاہک';
 }
 
+function scopeLabelUrdu(scope: string): string {
+  const s = scope.trim().toLowerCase();
+  if (s === 'all' || s === 'all parties') return 'تمام پارٹیاں';
+  if (s.includes('customer')) return 'گاہک';
+  if (s.includes('supplier')) return 'سپلائر';
+  if (s.includes('expense')) return 'اخراجات';
+  if (s.includes('investor')) return 'سرمایہ کار';
+  if (s.includes('bank')) return 'بینک';
+  if (s.includes('other')) return 'دیگر';
+  return scope;
+}
+
 function accountTypeUrdu(t: string): string {
-  if (t === 'ASSET') return 'اثاثہ';
-  if (t === 'LIABILITY') return 'واجب الادا';
+  if (t === 'ASSET') return 'اثاثے';
+  if (t === 'LIABILITY') return 'واجبات';
   if (t === 'EQUITY') return 'سرمایہ';
   if (t === 'REVENUE') return 'آمدنی';
   if (t === 'EXPENSE') return 'اخراجات';
@@ -52,26 +69,25 @@ function accountTypeUrdu(t: string): string {
 
 function billTypeUrdu(t: BillView['bill_type']): string {
   if (t === 'PURCHASE_BILL') return 'خریداری بل';
-  return 'بل';
+  return 'فروخت بل';
 }
 
 function buildUrduDocumentHtml(opts: {
-  profile: BusinessProfile;
   title: string;
   meta?: {
     rightLabel?: string;
-    rightValue?: string;
-    rightSub?: string;
-    rightSubLines?: string[];
+    rightValueHtml?: string;
+    rightSubHtml?: string;
+    rightSubLinesHtml?: string[];
     leftLabel?: string;
-    leftValue?: string;
-    leftSub?: string;
+    leftValueHtml?: string;
+    leftSubHtml?: string;
   };
   bodyHtml: string;
   detailsNote?: string;
 }): string {
   const generated = new Date().toLocaleDateString('en-GB');
-  const { profile, title, meta, bodyHtml, detailsNote } = opts;
+  const { title, meta, bodyHtml, detailsNote } = opts;
 
   return `<!doctype html>
 <html lang="ur" dir="rtl">
@@ -79,7 +95,7 @@ function buildUrduDocumentHtml(opts: {
   <meta charset="UTF-8" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Naskh+Arabic:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;700&family=Noto+Naskh+Arabic:wght@400;700&display=swap" rel="stylesheet" />
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -87,9 +103,11 @@ function buildUrduDocumentHtml(opts: {
       padding: 0;
       width: 794px;
       background: #FFFFFF;
-      color: #000000;
-      font-family: "Noto Naskh Arabic", Tahoma, Arial, sans-serif;
-      font-weight: 600;
+      color: #0F172A;
+      font-family: "Noto Naskh Arabic", "Segoe UI", Tahoma, Arial, sans-serif;
+      font-weight: 400;
+      font-size: 15.5px;
+      line-height: 1.85;
       direction: rtl;
       -webkit-font-smoothing: antialiased;
     }
@@ -102,54 +120,27 @@ function buildUrduDocumentHtml(opts: {
       justify-content: space-between;
     }
     .top-bar {
-      height: 14px;
+      height: 12px;
       background: linear-gradient(135deg, #D9381E 0%, #EE5A24 60%, #F47920 100%);
       width: 100%;
     }
     .content {
-      padding: 24px 36px 20px 36px;
+      padding: 22px 34px 20px 34px;
       flex: 1;
-    }
-    .biz-header {
-      border-bottom: 2px solid #F7B59B;
-      padding-bottom: 12px;
-      text-align: right;
-    }
-    .biz-name {
-      margin: 0;
-      font-size: 24px;
-      font-weight: 700;
-      color: #C82D14;
-      line-height: 1.5;
-    }
-    .biz-phone {
-      margin: 2px 0 0 0;
-      font-size: 15px;
-      font-weight: 700;
-      color: #000000;
-      direction: ltr;
-      text-align: right;
-      unicode-bidi: isolate;
-    }
-    .biz-address {
-      margin: 3px 0 0 0;
-      font-size: 14px;
-      font-weight: 600;
-      color: #1E293B;
-      line-height: 1.6;
     }
     .doc-title-wrap {
       text-align: center;
-      margin: 16px 0 14px 0;
+      margin: 4px 0 16px 0;
     }
     .doc-title {
       display: inline-block;
       background: #FFF4EE;
       border: 2px solid #EE5A24;
       color: #C82D14;
-      font-size: 21px;
+      font-size: 22px;
       font-weight: 700;
-      padding: 5px 28px;
+      line-height: 1.65;
+      padding: 5px 30px;
       border-radius: 999px;
     }
     .meta-row {
@@ -157,50 +148,54 @@ function buildUrduDocumentHtml(opts: {
       justify-content: space-between;
       align-items: flex-start;
       gap: 20px;
-      margin-bottom: 16px;
-      padding: 10px 14px;
+      margin-bottom: 18px;
+      padding: 12px 16px;
       background: #FFF9F6;
       border: 1.5px solid #F7B59B;
-      border-radius: 10px;
+      border-radius: 12px;
     }
     .meta-box {
       min-width: 0;
+      direction: rtl;
     }
     .meta-box.left {
       text-align: left;
+      direction: rtl;
     }
     .meta-label {
-      font-size: 13px;
+      font-size: 13.5px;
       font-weight: 700;
       color: #475569;
       margin: 0 0 2px 0;
+      line-height: 1.65;
     }
     .meta-value {
       font-size: 18px;
       font-weight: 700;
-      color: #000000;
+      color: #0F172A;
       margin: 0;
-      line-height: 1.45;
+      line-height: 1.65;
     }
     .meta-sub {
       font-size: 14px;
-      font-weight: 700;
-      color: #1E293B;
+      font-weight: 400;
+      color: #334155;
       margin: 3px 0 0 0;
-      line-height: 1.5;
+      line-height: 1.7;
     }
     table {
       width: 100%;
       border-collapse: collapse;
-      margin-top: 6px;
-      font-size: 14.5px;
-      font-weight: 600;
+      margin-top: 8px;
+      font-size: 15px;
+      font-weight: 400;
     }
     thead th {
       background: #EE5A24;
       color: #FFFFFF;
       font-weight: 700;
       font-size: 14.5px;
+      line-height: 1.75;
       padding: 9px 10px;
       border: 1.5px solid #D9381E;
       text-align: right;
@@ -208,37 +203,44 @@ function buildUrduDocumentHtml(opts: {
     thead th.center { text-align: center; }
     thead th.left { text-align: left; }
     tbody td {
-      padding: 8px 10px;
+      padding: 9px 10px;
       border: 1.5px solid #F7B59B;
-      color: #000000;
-      font-weight: 600;
+      color: #0F172A;
+      font-weight: 400;
+      line-height: 1.8;
       vertical-align: middle;
     }
     tbody tr:nth-child(even) {
-      background: #FFF6F2;
+      background: #FFF8F4;
     }
     tfoot td {
       padding: 9px 10px;
       border: 1.5px solid #EE5A24;
       background: #FFEEE6;
       font-weight: 700;
-      font-size: 14.5px;
+      font-size: 15px;
+      line-height: 1.75;
       color: #C82D14;
     }
     .num {
+      font-family: "DM Sans", "Noto Naskh Arabic", Tahoma, Arial, sans-serif;
       direction: ltr;
       unicode-bidi: isolate;
-      text-align: left;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       font-weight: 700;
+    }
+    .num-cell {
+      text-align: left;
+      white-space: nowrap;
     }
     .center { text-align: center; }
     .green { color: #0B6E31; font-weight: 700; }
     .red { color: #B71C1C; font-weight: 700; }
     .bold { font-weight: 700; }
+    .muted { color: #475569; font-size: 13px; }
     .totals-box {
-      margin-top: 14px;
+      margin-top: 16px;
       border-top: 2px solid #EE5A24;
       padding-top: 8px;
     }
@@ -246,24 +248,34 @@ function buildUrduDocumentHtml(opts: {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 6px 8px;
-      font-size: 15px;
-      font-weight: 700;
-      color: #000000;
+      padding: 7px 10px;
+      font-size: 15.5px;
+      line-height: 1.75;
+      color: #0F172A;
       border-bottom: 1.5px solid #F7B59B;
     }
     .grand-bar {
-      margin-top: 8px;
+      margin-top: 10px;
       background: #FFF2EC;
       border: 2px solid #EE5A24;
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 10px 14px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       font-size: 18px;
       font-weight: 700;
+      line-height: 1.7;
       color: #C82D14;
+    }
+    .words-line {
+      margin-top: 8px;
+      padding: 4px 8px;
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.85;
+      color: #C82D14;
+      text-align: right;
     }
     .details-box {
       margin-top: 18px;
@@ -277,30 +289,30 @@ function buildUrduDocumentHtml(opts: {
       margin: 0 0 6px 0;
     }
     .details-text {
-      font-size: 14px;
-      font-weight: 600;
-      color: #000000;
+      font-size: 14.5px;
+      font-weight: 400;
+      color: #0F172A;
       border-bottom: 1.5px solid #F7B59B;
       padding-bottom: 8px;
       margin: 0;
-      min-height: 22px;
-      line-height: 1.65;
+      min-height: 24px;
+      line-height: 1.85;
     }
     .footer-bar {
-      padding: 10px 36px 16px 36px;
+      padding: 10px 34px 16px 34px;
       border-top: 1.5px solid #F7B59B;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 12px;
-      font-weight: 600;
-      color: #334155;
+      font-size: 12.5px;
+      font-weight: 400;
+      color: #475569;
     }
     .section-row td {
       background: #FFE5D8 !important;
       color: #C82D14;
       font-weight: 700;
-      font-size: 15px;
+      font-size: 15.5px;
     }
   </style>
 </head>
@@ -309,12 +321,6 @@ function buildUrduDocumentHtml(opts: {
     <div>
       <div class="top-bar"></div>
       <div class="content">
-        <div class="biz-header">
-          <h1 class="biz-name">${esc(profile.business_name || 'کاروباری کھاتہ')}</h1>
-          ${profile.phone ? `<p class="biz-phone">${esc(profile.phone)}</p>` : ''}
-          ${profile.address ? `<p class="biz-address">${esc(profile.address)}</p>` : ''}
-        </div>
-
         <div class="doc-title-wrap">
           <span class="doc-title">${esc(title)}</span>
         </div>
@@ -324,20 +330,20 @@ function buildUrduDocumentHtml(opts: {
             ? `<div class="meta-row">
                 <div class="meta-box">
                   ${meta.rightLabel ? `<p class="meta-label">${esc(meta.rightLabel)}</p>` : ''}
-                  ${meta.rightValue ? `<p class="meta-value">${esc(meta.rightValue)}</p>` : ''}
-                  ${meta.rightSub ? `<p class="meta-sub">${esc(meta.rightSub)}</p>` : ''}
+                  ${meta.rightValueHtml ? `<p class="meta-value">${meta.rightValueHtml}</p>` : ''}
+                  ${meta.rightSubHtml ? `<p class="meta-sub">${meta.rightSubHtml}</p>` : ''}
                   ${
-                    meta.rightSubLines && meta.rightSubLines.length > 0
-                      ? meta.rightSubLines
-                          .map((line) => `<p class="meta-sub">${esc(line)}</p>`)
+                    meta.rightSubLinesHtml && meta.rightSubLinesHtml.length > 0
+                      ? meta.rightSubLinesHtml
+                          .map((lineHtml) => `<p class="meta-sub">${lineHtml}</p>`)
                           .join('')
                       : ''
                   }
                 </div>
                 <div class="meta-box left">
                   ${meta.leftLabel ? `<p class="meta-label">${esc(meta.leftLabel)}</p>` : ''}
-                  ${meta.leftValue ? `<p class="meta-value num">${esc(meta.leftValue)}</p>` : ''}
-                  ${meta.leftSub ? `<p class="meta-sub num">${esc(meta.leftSub)}</p>` : ''}
+                  ${meta.leftValueHtml ? `<p class="meta-value">${meta.leftValueHtml}</p>` : ''}
+                  ${meta.leftSubHtml ? `<p class="meta-sub">${meta.leftSubHtml}</p>` : ''}
                 </div>
               </div>`
             : ''
@@ -348,7 +354,7 @@ function buildUrduDocumentHtml(opts: {
         ${
           detailsNote !== undefined
             ? `<div class="details-box">
-                <p class="details-title">تفصیلات</p>
+                <p class="details-title">نوٹ / تفصیل</p>
                 <p class="details-text">${esc(detailsNote.trim() || '—')}</p>
               </div>`
             : ''
@@ -357,8 +363,8 @@ function buildUrduDocumentHtml(opts: {
     </div>
 
     <div class="footer-bar">
-      <span>${esc(profile.business_name)} · تاریخ اجراء: <span class="num">${esc(generated)}</span></span>
-      <span>اورنج و وائٹ اردو لیجر رپورٹ</span>
+      <span>تاریخ: ${numSpan(generated)}</span>
+      <span>کھاتہ رپورٹ</span>
     </div>
   </div>
 </body>
@@ -384,15 +390,20 @@ async function renderHtmlToPdfAndSave(html: string, filename: string): Promise<v
     doc.write(html);
     doc.close();
 
-    // Wait for fonts & layout to settle (with safe fallback timeout)
+    // Explicitly wait for Urdu & Latin fonts to be ready before rendering canvas
     await Promise.race([
       (async () => {
-        await new Promise((r) => setTimeout(r, 80));
-        if (doc.fonts?.ready) {
+        await new Promise((r) => setTimeout(r, 100));
+        if (doc.fonts) {
+          await Promise.allSettled([
+            doc.fonts.load('400 16px "Noto Naskh Arabic"'),
+            doc.fonts.load('700 16px "Noto Naskh Arabic"'),
+            doc.fonts.load('700 16px "DM Sans"'),
+          ]);
           await doc.fonts.ready;
         }
       })(),
-      new Promise((r) => setTimeout(r, 1200)),
+      new Promise((r) => setTimeout(r, 1800)),
     ]);
 
     const target = doc.querySelector('.page-wrap') as HTMLElement | null;
@@ -447,7 +458,7 @@ async function renderHtmlToPdfAndSave(html: string, filename: string): Promise<v
 export async function downloadBillPdf(profile: BusinessProfile, bill: BillView): Promise<void> {
   const currency = profile.currency || 'Rs';
   const docTitle = billTypeUrdu(bill.bill_type);
-  const partyLabel = bill.bill_type === 'PURCHASE_BILL' ? 'خریداری از:' : 'بل بنام:';
+  const partyLabel = bill.bill_type === 'PURCHASE_BILL' ? 'سپلائر کا نام:' : 'پارٹی کا نام:';
 
   const rows =
     bill.items.length > 0
@@ -455,7 +466,8 @@ export async function downloadBillPdf(profile: BusinessProfile, bill: BillView):
           idx: idx + 1,
           name: it.item_name,
           weight: it.qty,
-          rateText: `${formatMoney(it.rate)} ${it.rate_unit === 'MANN' ? 'فی من' : 'فی کلو'}`,
+          rateNum: formatMoney(it.rate),
+          rateUnitUrdu: it.rate_unit === 'MANN' ? 'فی من' : 'فی کلو',
           amount: it.amount,
         }))
       : [
@@ -463,14 +475,17 @@ export async function downloadBillPdf(profile: BusinessProfile, bill: BillView):
             idx: 1,
             name: bill.notes || `${docTitle} #${bill.bill_number}`,
             weight: bill.total_weight || 0,
-            rateText: formatMoney(bill.total),
+            rateNum: formatMoney(bill.total),
+            rateUnitUrdu: '',
             amount: bill.total,
           },
         ];
 
   const totalWeight = bill.items.reduce((acc, it) => acc + Number(it.qty || 0), 0);
   const itemsSubtotal = Math.round(
-    bill.subtotal > 0 ? bill.subtotal : Math.max(0, bill.total - bill.labour_amount),
+    bill.subtotal > 0
+      ? bill.subtotal
+      : Math.max(0, bill.total - bill.labour_amount - (bill.cutting_amount || 0)),
   );
   const prevBal = Math.round(Number(bill.previous_balance || 0));
   const grandTotal = Math.round(bill.total + prevBal);
@@ -479,11 +494,11 @@ export async function downloadBillPdf(profile: BusinessProfile, bill: BillView):
     <table>
       <thead>
         <tr>
-          <th class="center" style="width:44px;">#</th>
-          <th>آئٹم / تفصیل</th>
-          <th class="left" style="width:110px;">وزن (کلو)</th>
-          <th class="left" style="width:150px;">ریٹ</th>
-          <th class="left" style="width:120px;">رقم</th>
+          <th class="center" style="width:48px;">نمبر</th>
+          <th>آئٹم کا نام</th>
+          <th class="left" style="width:120px;">وزن (کلو)</th>
+          <th class="left" style="width:145px;">ریٹ</th>
+          <th class="left" style="width:125px;">رقم</th>
         </tr>
       </thead>
       <tbody>
@@ -491,21 +506,21 @@ export async function downloadBillPdf(profile: BusinessProfile, bill: BillView):
           .map(
             (r) => `
           <tr>
-            <td class="center num">${r.idx}</td>
+            <td class="center">${numSpan(r.idx)}</td>
             <td class="bold">${esc(r.name)}</td>
-            <td class="num">${r.weight > 0 ? `${esc(Number(r.weight.toFixed(3)))} کلو` : '—'}</td>
-            <td class="num">${esc(r.rateText)}</td>
-            <td class="num bold">${esc(formatMoney(r.amount))}</td>
+            <td class="num-cell">${r.weight > 0 ? `${numSpan(Number(r.weight.toFixed(3)))} کلو` : '—'}</td>
+            <td class="num-cell">${numSpan(r.rateNum)}${r.rateUnitUrdu ? ` ${esc(r.rateUnitUrdu)}` : ''}</td>
+            <td class="num-cell">${numSpan(formatMoney(r.amount))}</td>
           </tr>`,
           )
           .join('')}
       </tbody>
       <tfoot>
         <tr>
-          <td colspan="2">کل وزن (تمام آئٹمز)</td>
-          <td class="num">${esc(Number(totalWeight.toFixed(3)))} کلو</td>
-          <td>اشیاء کا کل</td>
-          <td class="num">${esc(formatRs(itemsSubtotal, currency))}</td>
+          <td colspan="2">کل وزن</td>
+          <td class="num-cell">${numSpan(Number(totalWeight.toFixed(3)))} کلو</td>
+          <td>مال کی کل رقم</td>
+          <td class="num-cell">${numSpan(formatRs(itemsSubtotal, currency))}</td>
         </tr>
       </tfoot>
     </table>
@@ -514,53 +529,61 @@ export async function downloadBillPdf(profile: BusinessProfile, bill: BillView):
       ${
         bill.labour_amount > 0
           ? `<div class="total-line">
-              <span>مزدوری (Labour)</span>
-              <span class="num bold">+ ${esc(formatRs(bill.labour_amount, currency))}</span>
+              <span class="bold">مزدوری</span>
+              <span>${numSpan(`+ ${formatRs(bill.labour_amount, currency)}`)}</span>
+            </div>`
+          : ''
+      }
+      ${
+        (bill.cutting_amount ?? 0) > 0
+          ? `<div class="total-line">
+              <span class="bold">کٹنگ</span>
+              <span>${numSpan(`+ ${formatRs(bill.cutting_amount, currency)}`)}</span>
             </div>`
           : ''
       }
       <div class="total-line">
         <span class="bold">موجودہ بل ٹوٹل</span>
-        <span class="num bold">${esc(formatRs(bill.total, currency))}</span>
+        <span>${numSpan(formatRs(bill.total, currency))}</span>
       </div>
       ${
         prevBal !== 0
           ? `<div class="total-line">
-              <span>سابقہ بیلنس (${prevBal > 0 ? 'جمع' : 'منفی / کٹوتی'})</span>
-              <span class="num ${prevBal > 0 ? 'red' : 'green'}">${prevBal > 0 ? '+' : '-'} ${esc(
-                formatRs(Math.abs(prevBal), currency),
+              <span class="bold">پچھلا بقایا (${prevBal > 0 ? 'جمع' : 'منفی'})</span>
+              <span>${numSpan(
+                `${prevBal > 0 ? '+' : '-'} ${formatRs(Math.abs(prevBal), currency)}`,
+                prevBal > 0 ? 'red' : 'green',
               )}</span>
             </div>`
           : ''
       }
       <div class="grand-bar">
-        <span>کل میزان (Grand Total)</span>
-        <span class="num">${grandTotal < 0 ? '-' : ''}${esc(formatRs(Math.abs(grandTotal), currency))}</span>
+        <span>کل مجموعی رقم</span>
+        <span>${numSpan(`${grandTotal < 0 ? '-' : ''}${formatRs(Math.abs(grandTotal), currency)}`)}</span>
       </div>
-      <div style="margin-top: 6px; padding: 2px 6px; font-size: 13px; font-weight: 600; color: #D9381E; text-align: right;">
-        کل میزان لفظوں میں: ${esc(grandTotal < 0 ? 'منفی ' : '')}${esc(amountToUrduWords(grandTotal))}
+      <div class="words-line">
+        رقم لفظوں میں: ${esc(grandTotal < 0 ? 'منفی ' : '')}${esc(amountToUrduWords(grandTotal))}
       </div>
     </div>
   `;
 
-  const partySubLines: string[] = [];
+  const partySubLinesHtml: string[] = [];
   if (bill.mill_name?.trim()) {
-    partySubLines.push(`مل کا نام: ${bill.mill_name.trim()}`);
+    partySubLinesHtml.push(`مل کا نام: <span class="bold">${esc(bill.mill_name.trim())}</span>`);
   }
   if (bill.vehicle_number?.trim()) {
-    partySubLines.push(`گاڑی نمبر: ${bill.vehicle_number.trim()}`);
+    partySubLinesHtml.push(`گاڑی نمبر: ${numSpan(bill.vehicle_number.trim())}`);
   }
 
   const html = buildUrduDocumentHtml({
-    profile,
     title: docTitle,
     meta: {
       rightLabel: partyLabel,
-      rightValue: bill.party_name,
-      rightSubLines: partySubLines,
-      leftLabel: `${docTitle} نمبر # ${bill.bill_number}`,
-      leftValue: formatPdfDate(bill.bill_date),
-      leftSub: bill.bill_time || undefined,
+      rightValueHtml: esc(bill.party_name),
+      rightSubLinesHtml: partySubLinesHtml,
+      leftLabel: `بل نمبر # ${bill.bill_number}`,
+      leftValueHtml: numSpan(formatPdfDate(bill.bill_date)),
+      leftSubHtml: bill.bill_time ? numSpan(bill.bill_time) : undefined,
     },
     bodyHtml,
     detailsNote: bill.notes || '',
@@ -582,12 +605,12 @@ export async function downloadPartyLedgerPdf(
     <table>
       <thead>
         <tr>
-          <th style="width:120px;">تاریخ</th>
+          <th style="width:125px;">تاریخ</th>
           <th>تفصیل</th>
-          <th style="width:90px;">حوالہ</th>
-          <th class="left" style="width:95px;">آپ نے دیے</th>
-          <th class="left" style="width:95px;">آپ نے لیے</th>
-          <th class="left" style="width:115px;">بیلنس</th>
+          <th style="width:95px;">بل / حوالہ</th>
+          <th class="left" style="width:95px;">دیے (بنام)</th>
+          <th class="left" style="width:95px;">لیے (جمع)</th>
+          <th class="left" style="width:130px;">بقایا بیلنس</th>
         </tr>
       </thead>
       <tbody>
@@ -595,12 +618,15 @@ export async function downloadPartyLedgerPdf(
           .map(
             (t) => `
           <tr>
-            <td class="num">${esc(formatPdfDate(t.tx_date))} ${esc(t.tx_time)}</td>
+            <td class="num-cell">${numSpan(formatPdfDate(t.tx_date))}${t.tx_time ? `<div class="muted">${numSpan(t.tx_time)}</div>` : ''}</td>
             <td>${esc(t.memo || '—')}</td>
             <td>${esc(t.source_ref || (t.source_type === 'BILL' ? 'بل' : 'اندراج'))}</td>
-            <td class="num red">${t.direction === 'GAVE' ? esc(formatMoney(t.amount)) : ''}</td>
-            <td class="num green">${t.direction === 'GOT' ? esc(formatMoney(t.amount)) : ''}</td>
-            <td class="num bold">${esc(formatRs(t.running_balance, currency))} (${t.running_balance >= 0 ? 'دینا' : 'لینا'})</td>
+            <td class="num-cell">${t.direction === 'GAVE' ? numSpan(formatMoney(t.amount), 'red') : ''}</td>
+            <td class="num-cell">${t.direction === 'GOT' ? numSpan(formatMoney(t.amount), 'green') : ''}</td>
+            <td class="num-cell">
+              ${numSpan(formatRs(t.running_balance, currency))}
+              <span class="muted">(${t.running_balance >= 0 ? 'دینا' : 'لینا'})</span>
+            </td>
           </tr>`,
           )
           .join('')}
@@ -608,33 +634,31 @@ export async function downloadPartyLedgerPdf(
     </table>
     <div class="totals-box">
       <div class="total-line">
-        <span>کل آپ نے دیے</span>
-        <span class="num red">${esc(formatRs(party.total_gave, currency))}</span>
+        <span class="bold">کل دیے (بنام)</span>
+        <span>${numSpan(formatRs(party.total_gave, currency), 'red')}</span>
       </div>
       <div class="total-line">
-        <span>کل آپ نے لیے</span>
-        <span class="num green">${esc(formatRs(party.total_got, currency))}</span>
+        <span class="bold">کل لیے (جمع)</span>
+        <span>${numSpan(formatRs(party.total_got, currency), 'green')}</span>
       </div>
       <div class="grand-bar">
-        <span>موجودہ بیلنس (${balDir})</span>
-        <span class="num">${esc(formatRs(party.balance, currency))}</span>
+        <span>موجودہ بیلنس (${esc(balDir)})</span>
+        <span>${numSpan(formatRs(party.balance, currency))}</span>
       </div>
     </div>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
-    title: 'پارٹی کھاتہ بیان',
+    title: 'پارٹی کھاتہ تفصیل',
     meta: {
-      rightLabel: 'پارٹی اکاؤنٹ:',
-      rightValue: party.name,
-      rightSub: `${partyTypeUrdu(party.party_type)}${party.phone ? ` · ${party.phone}` : ''}`,
+      rightLabel: 'پارٹی کا نام:',
+      rightValueHtml: esc(party.name),
+      rightSubHtml: `${esc(partyTypeUrdu(party.party_type))}${party.phone ? ` · ${numSpan(party.phone)}` : ''}`,
       leftLabel: `موجودہ بیلنس (${balDir})`,
-      leftValue: formatRs(party.balance, currency),
-      leftSub: `تاریخ: ${formatPdfDate(new Date().toISOString().slice(0, 10))}`,
+      leftValueHtml: numSpan(formatRs(party.balance, currency)),
+      leftSubHtml: `تاریخ: ${numSpan(formatPdfDate(new Date().toISOString().slice(0, 10)))}`,
     },
     bodyHtml,
-    detailsNote: `کل دیے: ${formatRs(party.total_gave, currency)}  |  کل لیے: ${formatRs(party.total_got, currency)}  |  موجودہ بیلنس: ${formatRs(party.balance, currency)}`,
   });
 
   await renderHtmlToPdfAndSave(
@@ -660,10 +684,10 @@ export async function downloadPartiesListPdf(
     <table>
       <thead>
         <tr>
-          <th class="center" style="width:40px;">#</th>
+          <th class="center" style="width:45px;">نمبر</th>
           <th>پارٹی کا نام</th>
-          <th style="width:80px;">قسم</th>
-          <th style="width:110px;">فون</th>
+          <th style="width:95px;">قسم</th>
+          <th style="width:115px;">فون نمبر</th>
           <th class="left" style="width:115px;">آپ نے دینے ہیں</th>
           <th class="left" style="width:115px;">آپ نے لینے ہیں</th>
         </tr>
@@ -673,12 +697,12 @@ export async function downloadPartiesListPdf(
           .map(
             (p, idx) => `
           <tr>
-            <td class="center num">${idx + 1}</td>
+            <td class="center">${numSpan(idx + 1)}</td>
             <td class="bold">${esc(p.name)}</td>
             <td>${esc(partyTypeUrdu(p.party_type))}</td>
-            <td class="num">${esc(p.phone || '—')}</td>
-            <td class="num green">${p.balance >= 0 ? esc(formatMoney(p.balance)) : ''}</td>
-            <td class="num red">${p.balance < 0 ? esc(formatMoney(Math.abs(p.balance))) : ''}</td>
+            <td class="num-cell">${p.phone ? numSpan(p.phone) : '—'}</td>
+            <td class="num-cell">${p.balance >= 0 ? numSpan(formatMoney(p.balance), 'green') : ''}</td>
+            <td class="num-cell">${p.balance < 0 ? numSpan(formatMoney(Math.abs(p.balance)), 'red') : ''}</td>
           </tr>`,
           )
           .join('')}
@@ -686,26 +710,25 @@ export async function downloadPartiesListPdf(
     </table>
     <div class="totals-box">
       <div class="total-line">
-        <span>کل آپ نے دینے ہیں</span>
-        <span class="num green">${esc(formatRs(give, currency))}</span>
+        <span class="bold">کل رقم جو آپ نے دینی ہے</span>
+        <span>${numSpan(formatRs(give, currency), 'green')}</span>
       </div>
       <div class="total-line">
-        <span>کل آپ نے لینے ہیں</span>
-        <span class="num red">${esc(formatRs(get, currency))}</span>
+        <span class="bold">کل رقم جو آپ نے لینی ہے</span>
+        <span>${numSpan(formatRs(get, currency), 'red')}</span>
       </div>
     </div>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
-    title: 'پارٹی بیلنس رپورٹ',
+    title: 'تمام پارٹیوں کا کھاتہ',
     meta: {
-      rightLabel: 'زمرہ:',
-      rightValue: scopeLabel,
-      rightSub: `کل ${parties.length} پارٹیاں`,
-      leftLabel: 'خلاصہ',
-      leftValue: `دینا: ${formatRs(give, currency)}`,
-      leftSub: `لینا: ${formatRs(get, currency)}`,
+      rightLabel: 'فہرست:',
+      rightValueHtml: esc(scopeLabelUrdu(scopeLabel)),
+      rightSubHtml: `کل ${numSpan(parties.length)} پارٹیاں`,
+      leftLabel: 'کل حساب خلاصہ',
+      leftValueHtml: `دینا: ${numSpan(formatRs(give, currency), 'green')}`,
+      leftSubHtml: `لینا: ${numSpan(formatRs(get, currency), 'red')}`,
     },
     bodyHtml,
   });
@@ -724,22 +747,22 @@ export async function downloadBillBookPdf(
 
   const urduTitle =
     tabLabel.includes('Purchase')
-      ? 'خریداری بل بک رپورٹ'
+      ? 'خریداری بلوں کی رپورٹ'
       : tabLabel.includes('Counter')
         ? 'کاؤنٹر سیل رپورٹ'
-        : 'بل بک رپورٹ';
+        : 'فروخت بلوں کی رپورٹ';
 
   const bodyHtml = `
     <table>
       <thead>
         <tr>
-          <th class="center" style="width:40px;">#</th>
-          <th style="width:80px;">بل نمبر</th>
-          <th style="width:95px;">تاریخ</th>
-          <th>پارٹی / اکاؤنٹ</th>
-          <th class="left" style="width:90px;">وزن (کلو)</th>
-          <th class="left" style="width:85px;">مزدوری</th>
-          <th class="left" style="width:110px;">موجودہ بل</th>
+          <th class="center" style="width:45px;">نمبر</th>
+          <th style="width:85px;">بل نمبر</th>
+          <th style="width:100px;">تاریخ</th>
+          <th>پارٹی / تفصیل</th>
+          <th class="left" style="width:95px;">وزن (کلو)</th>
+          <th class="left" style="width:105px;">مزدوری / کٹنگ</th>
+          <th class="left" style="width:115px;">بل کی رقم</th>
         </tr>
       </thead>
       <tbody>
@@ -747,42 +770,49 @@ export async function downloadBillBookPdf(
           .map(
             (b, idx) => `
           <tr>
-            <td class="center num">${idx + 1}</td>
-            <td class="num bold">${esc(b.bill_number)}</td>
-            <td class="num">${esc(formatPdfDate(b.bill_date))}</td>
+            <td class="center">${numSpan(idx + 1)}</td>
+            <td class="num-cell">${numSpan(b.bill_number)}</td>
+            <td class="num-cell">${numSpan(formatPdfDate(b.bill_date))}</td>
             <td>
               <div class="bold">${esc(b.party_name)}</div>
-              ${b.mill_name ? `<div style="font-size:12px;color:#334155;">مل: ${esc(b.mill_name)}</div>` : ''}
-              ${b.vehicle_number ? `<div style="font-size:12px;color:#334155;">گاڑی: ${esc(b.vehicle_number)}</div>` : ''}
+              ${b.mill_name ? `<div class="muted">مل: ${esc(b.mill_name)}</div>` : ''}
+              ${b.vehicle_number ? `<div class="muted">گاڑی: ${numSpan(b.vehicle_number)}</div>` : ''}
             </td>
-            <td class="num">${b.total_weight > 0 ? `${esc(Number(b.total_weight.toFixed(3)))} کلو` : '—'}</td>
-            <td class="num">${b.labour_amount > 0 ? esc(formatMoney(b.labour_amount)) : '—'}</td>
-            <td class="num bold">${esc(formatRs(b.total, currency))}</td>
+            <td class="num-cell">${b.total_weight > 0 ? `${numSpan(Number(b.total_weight.toFixed(3)))} کلو` : '—'}</td>
+            <td class="num-cell">${
+              b.labour_amount > 0 || (b.cutting_amount ?? 0) > 0
+                ? `${b.labour_amount > 0 ? numSpan(formatMoney(b.labour_amount)) : ''}${
+                    (b.cutting_amount ?? 0) > 0
+                      ? `<div style="font-size:12px;color:#D9381E;">کٹنگ: ${numSpan(formatMoney(b.cutting_amount))}</div>`
+                      : ''
+                  }`
+                : '—'
+            }</td>
+            <td class="num-cell">${numSpan(formatRs(b.total, currency))}</td>
           </tr>`,
           )
           .join('')}
       </tbody>
       <tfoot>
         <tr>
-          <td colspan="4">کل میزان (${bills.length} بل)</td>
-          <td class="num">${esc(Number(totalWeight.toFixed(3)))} کلو</td>
+          <td colspan="4">کل میزان (${numSpan(bills.length)} بل)</td>
+          <td class="num-cell">${numSpan(Number(totalWeight.toFixed(3)))} کلو</td>
           <td>—</td>
-          <td class="num">${esc(formatRs(total, currency))}</td>
+          <td class="num-cell">${numSpan(formatRs(total, currency))}</td>
         </tr>
       </tfoot>
     </table>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
     title: urduTitle,
     meta: {
-      rightLabel: 'رپورٹ کی قسم:',
-      rightValue: urduTitle,
-      rightSub: `کل ${bills.length} بل`,
-      leftLabel: 'مجموعی رقم',
-      leftValue: formatRs(total, currency),
-      leftSub: formatPdfDate(new Date().toISOString().slice(0, 10)),
+      rightLabel: 'رپورٹ:',
+      rightValueHtml: esc(urduTitle),
+      rightSubHtml: `کل ${numSpan(bills.length)} بل`,
+      leftLabel: 'کل رقم',
+      leftValueHtml: numSpan(formatRs(total, currency)),
+      leftSubHtml: numSpan(formatPdfDate(new Date().toISOString().slice(0, 10))),
     },
     bodyHtml,
     detailsNote: `کل بل: ${bills.length}  |  کل وزن: ${Number(totalWeight.toFixed(3))} کلو  |  کل رقم: ${formatRs(total, currency)}`,
@@ -803,12 +833,12 @@ export async function downloadAllTransactionsPdf(
     <table>
       <thead>
         <tr>
-          <th style="width:90px;">تاریخ</th>
-          <th>پارٹی / عنوان</th>
+          <th style="width:95px;">تاریخ</th>
+          <th>پارٹی / نام</th>
           <th>تفصیل</th>
-          <th class="left" style="width:95px;">آپ نے دیے</th>
-          <th class="left" style="width:95px;">آپ نے لیے</th>
-          <th class="left" style="width:105px;">بیلنس</th>
+          <th class="left" style="width:95px;">دیے (بنام)</th>
+          <th class="left" style="width:95px;">لیے (جمع)</th>
+          <th class="left" style="width:110px;">بیلنس</th>
         </tr>
       </thead>
       <tbody>
@@ -816,12 +846,12 @@ export async function downloadAllTransactionsPdf(
           .map(
             (t) => `
           <tr>
-            <td class="num">${esc(formatPdfDate(t.date))}</td>
+            <td class="num-cell">${numSpan(formatPdfDate(t.date))}</td>
             <td class="bold">${esc(t.party_name)}</td>
             <td>${esc(t.memo || '—')}</td>
-            <td class="num red">${t.direction === 'GAVE' ? esc(formatMoney(t.amount)) : ''}</td>
-            <td class="num green">${t.direction === 'GOT' ? esc(formatMoney(t.amount)) : ''}</td>
-            <td class="num bold">${t.running_balance < 0 ? '-' : ''}${esc(formatRs(t.running_balance, currency))}</td>
+            <td class="num-cell">${t.direction === 'GAVE' ? numSpan(formatMoney(t.amount), 'red') : ''}</td>
+            <td class="num-cell">${t.direction === 'GOT' ? numSpan(formatMoney(t.amount), 'green') : ''}</td>
+            <td class="num-cell">${numSpan(`${t.running_balance < 0 ? '-' : ''}${formatRs(t.running_balance, currency)}`)}</td>
           </tr>`,
           )
           .join('')}
@@ -829,29 +859,28 @@ export async function downloadAllTransactionsPdf(
     </table>
     <div class="totals-box">
       <div class="total-line">
-        <span>کل آپ نے دیے</span>
-        <span class="num red">${esc(formatRs(totals.gave, currency))}</span>
+        <span class="bold">کل دیے (بنام)</span>
+        <span>${numSpan(formatRs(totals.gave, currency), 'red')}</span>
       </div>
       <div class="total-line">
-        <span>کل آپ نے لیے</span>
-        <span class="num green">${esc(formatRs(totals.got, currency))}</span>
+        <span class="bold">کل لیے (جمع)</span>
+        <span>${numSpan(formatRs(totals.got, currency), 'green')}</span>
       </div>
       <div class="grand-bar">
         <span>خالص بیلنس</span>
-        <span class="num">${totals.net < 0 ? '-' : ''}${esc(formatRs(totals.net, currency))}</span>
+        <span>${numSpan(`${totals.net < 0 ? '-' : ''}${formatRs(totals.net, currency)}`)}</span>
       </div>
     </div>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
-    title: 'تمام اندراجات کی رپورٹ',
+    title: 'تمام کھاتہ اندراجات',
     meta: {
-      rightLabel: 'شامل اندراجات:',
-      rightValue: `${transactions.length} اندراجات`,
+      rightLabel: 'کل اندراجات:',
+      rightValueHtml: `${numSpan(transactions.length)} اندراجات`,
       leftLabel: 'خالص بیلنس',
-      leftValue: `${totals.net < 0 ? '-' : ''}${formatRs(totals.net, currency)}`,
-      leftSub: formatPdfDate(new Date().toISOString().slice(0, 10)),
+      leftValueHtml: numSpan(`${totals.net < 0 ? '-' : ''}${formatRs(totals.net, currency)}`),
+      leftSubHtml: numSpan(formatPdfDate(new Date().toISOString().slice(0, 10))),
     },
     bodyHtml,
   });
@@ -870,85 +899,87 @@ export async function downloadIncomeStatementPdf(
     <table>
       <thead>
         <tr>
-          <th style="width:140px;">زمرہ</th>
-          <th>اکاؤنٹ / تفصیل</th>
-          <th class="left" style="width:150px;">رقم</th>
+          <th style="width:130px;">مد</th>
+          <th>تفصیل</th>
+          <th class="left" style="width:155px;">رقم</th>
         </tr>
       </thead>
       <tbody>
-        <tr class="section-row"><td colspan="3">ماہانہ فروخت اور خریداری (${esc(monthLabel)})</td></tr>
+        <tr class="section-row"><td colspan="3">ماہانہ فروخت اور خریداری (${numSpan(monthLabel)})</td></tr>
         <tr>
           <td>فروخت</td>
-          <td class="bold">ماہانہ فروخت (Sale Bills)</td>
-          <td class="num green">${esc(formatRs(pl.total_sales, currency))}</td>
+          <td class="bold">اس مہینے کی کل فروخت (فروخت بل)</td>
+          <td class="num-cell">${numSpan(formatRs(pl.total_sales, currency), 'green')}</td>
         </tr>
         <tr>
           <td>خریداری</td>
-          <td class="bold">ماہانہ خریداری (Purchase Bills)</td>
-          <td class="num red">- ${esc(formatRs(pl.total_purchases, currency))}</td>
+          <td class="bold">اس مہینے کی کل خریداری (خریداری بل)</td>
+          <td class="num-cell">${numSpan(`- ${formatRs(pl.total_purchases, currency)}`, 'red')}</td>
         </tr>
         <tr>
           <td class="bold">ذیلی کل</td>
-          <td class="bold">خام منافع (فروخت − خریداری)</td>
-          <td class="num ${pl.gross_profit >= 0 ? 'green' : 'red'}">${pl.gross_profit < 0 ? '-' : ''}${esc(formatRs(pl.gross_profit, currency))}</td>
+          <td class="bold">خام منافع (فروخت منفی خریداری)</td>
+          <td class="num-cell">${numSpan(
+            `${pl.gross_profit < 0 ? '-' : ''}${formatRs(pl.gross_profit, currency)}`,
+            pl.gross_profit >= 0 ? 'green' : 'red',
+          )}</td>
         </tr>
 
-        <tr class="section-row"><td colspan="3">ماہانہ اخراجات از پارٹی (Expense Category from Party)</td></tr>
+        <tr class="section-row"><td colspan="3">ماہانہ اخراجات (پارٹی کھاتہ)</td></tr>
         ${
           pl.party_expenses.length === 0
             ? `<tr>
                 <td>اخراجات</td>
-                <td>اس مہینے کوئی پارٹی اخراجات درج نہیں ہیں</td>
-                <td class="num">${esc(formatRs(0, currency))}</td>
+                <td>اس مہینے کوئی خرچہ درج نہیں ہے</td>
+                <td class="num-cell">${numSpan(formatRs(0, currency))}</td>
               </tr>`
             : pl.party_expenses
                 .map(
                   (e) => `
                 <tr>
-                  <td>پارٹی اخراجات</td>
+                  <td>خرچہ</td>
                   <td class="bold">${esc(e.name)}</td>
-                  <td class="num red">${esc(formatRs(e.amount, currency))}</td>
+                  <td class="num-cell">${numSpan(formatRs(e.amount, currency), 'red')}</td>
                 </tr>`,
                 )
                 .join('')
         }
         <tr>
           <td class="bold">ذیلی کل</td>
-          <td class="bold">کل پارٹی اخراجات (Expense Party)</td>
-          <td class="num red">- ${esc(formatRs(pl.total_party_expenses, currency))}</td>
+          <td class="bold">اس مہینے کے کل اخراجات</td>
+          <td class="num-cell">${numSpan(`- ${formatRs(pl.total_party_expenses, currency)}`, 'red')}</td>
         </tr>
       </tbody>
     </table>
     <div class="totals-box">
       <div class="total-line">
-        <span>ماہانہ فروخت (${esc(monthLabel)})</span>
-        <span class="num green">${esc(formatRs(pl.total_sales, currency))}</span>
+        <span class="bold">کل فروخت (${numSpan(monthLabel)})</span>
+        <span>${numSpan(formatRs(pl.total_sales, currency), 'green')}</span>
       </div>
       <div class="total-line">
-        <span>ماہانہ خریداری (${esc(monthLabel)})</span>
-        <span class="num red">- ${esc(formatRs(pl.total_purchases, currency))}</span>
+        <span class="bold">کل خریداری (${numSpan(monthLabel)})</span>
+        <span>${numSpan(`- ${formatRs(pl.total_purchases, currency)}`, 'red')}</span>
       </div>
       <div class="total-line">
-        <span>ماہانہ پارٹی اخراجات</span>
-        <span class="num red">- ${esc(formatRs(pl.total_party_expenses, currency))}</span>
+        <span class="bold">کل اخراجات</span>
+        <span>${numSpan(`- ${formatRs(pl.total_party_expenses, currency)}`, 'red')}</span>
       </div>
       <div class="grand-bar">
-        <span>${pl.net_income >= 0 ? 'ماہانہ خالص منافع' : 'ماہانہ خالص نقصان'}</span>
-        <span class="num">${pl.net_income < 0 ? '-' : ''}${esc(formatRs(pl.net_income, currency))}</span>
+        <span>${pl.net_income >= 0 ? 'خالص منافع' : 'خالص نقصان'}</span>
+        <span>${numSpan(`${pl.net_income < 0 ? '-' : ''}${formatRs(pl.net_income, currency)}`)}</span>
       </div>
     </div>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
-    title: 'ماہانہ نفع و نقصان کی رپورٹ',
+    title: 'ماہانہ نفع اور نقصان',
     meta: {
       rightLabel: 'مہینہ:',
-      rightValue: monthLabel,
-      rightSub: 'ہر مہینے کی فروخت اور خریداری صفر سے شروع ہوتی ہے',
+      rightValueHtml: numSpan(monthLabel),
+      rightSubHtml: 'صرف اس مہینے کی فروخت، خریداری اور اخراجات',
       leftLabel: pl.net_income >= 0 ? 'خالص منافع' : 'خالص نقصان',
-      leftValue: `${pl.net_income < 0 ? '-' : ''}${formatRs(pl.net_income, currency)}`,
-      leftSub: formatPdfDate(new Date().toISOString().slice(0, 10)),
+      leftValueHtml: numSpan(`${pl.net_income < 0 ? '-' : ''}${formatRs(pl.net_income, currency)}`),
+      leftSubHtml: numSpan(formatPdfDate(new Date().toISOString().slice(0, 10))),
     },
     bodyHtml,
   });
@@ -968,76 +999,75 @@ export async function downloadBalanceSheetPdf(
         <tr>
           <th style="width:130px;">سیکشن</th>
           <th>اکاؤنٹ</th>
-          <th class="left" style="width:140px;">رقم</th>
+          <th class="left" style="width:145px;">رقم</th>
         </tr>
       </thead>
       <tbody>
-        <tr class="section-row"><td colspan="3">اثاثہ جات (Assets)</td></tr>
+        <tr class="section-row"><td colspan="3">اثاثہ جات</td></tr>
         ${bs.assets
           .map(
             (a) => `
           <tr>
             <td>اثاثہ</td>
             <td>${esc(a.name)}</td>
-            <td class="num bold">${esc(formatRs(a.amount, currency))}</td>
+            <td class="num-cell">${numSpan(formatRs(a.amount, currency))}</td>
           </tr>`,
           )
           .join('')}
         <tr>
           <td class="bold">کل</td>
           <td class="bold">کل اثاثہ جات</td>
-          <td class="num bold">${esc(formatRs(bs.total_assets, currency))}</td>
+          <td class="num-cell">${numSpan(formatRs(bs.total_assets, currency))}</td>
         </tr>
-        <tr class="section-row"><td colspan="3">واجبات (Liabilities)</td></tr>
+        <tr class="section-row"><td colspan="3">دین داریاں (واجبات)</td></tr>
         ${bs.liabilities
           .map(
             (l) => `
           <tr>
             <td>واجب الادا</td>
             <td>${esc(l.name)}</td>
-            <td class="num bold">${esc(formatRs(l.amount, currency))}</td>
+            <td class="num-cell">${numSpan(formatRs(l.amount, currency))}</td>
           </tr>`,
           )
           .join('')}
         <tr>
           <td class="bold">کل</td>
           <td class="bold">کل واجبات</td>
-          <td class="num bold">${esc(formatRs(bs.total_liabilities, currency))}</td>
+          <td class="num-cell">${numSpan(formatRs(bs.total_liabilities, currency))}</td>
         </tr>
-        <tr class="section-row"><td colspan="3">مالک کا سرمایہ (Equity)</td></tr>
+        <tr class="section-row"><td colspan="3">مالک کا سرمایہ</td></tr>
         ${bs.equities
           .map(
             (eq) => `
           <tr>
             <td>سرمایہ</td>
             <td>${esc(eq.name)}</td>
-            <td class="num bold">${esc(formatRs(eq.amount, currency))}</td>
+            <td class="num-cell">${numSpan(formatRs(eq.amount, currency))}</td>
           </tr>`,
           )
           .join('')}
         <tr>
           <td>سرمایہ</td>
           <td>موجودہ خالص منافع</td>
-          <td class="num bold">${esc(formatRs(bs.current_net_income, currency))}</td>
+          <td class="num-cell">${numSpan(formatRs(bs.current_net_income, currency))}</td>
         </tr>
         <tr>
           <td class="bold">کل میزان</td>
           <td class="bold">کل واجبات اور سرمایہ</td>
-          <td class="num bold">${esc(formatRs(bs.total_liabilities_and_equity, currency))}</td>
+          <td class="num-cell">${numSpan(formatRs(bs.total_liabilities_and_equity, currency))}</td>
         </tr>
       </tbody>
     </table>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
-    title: 'بیلنس شیٹ',
+    title: 'کاروباری اثاثے اور واجبات',
     meta: {
       rightLabel: 'تاریخ:',
-      rightValue: formatPdfDate(new Date().toISOString().slice(0, 10)),
+      rightValueHtml: numSpan(formatPdfDate(new Date().toISOString().slice(0, 10))),
       leftLabel: 'کل اثاثہ جات',
-      leftValue: formatRs(bs.total_assets, currency),
-      leftSub: `واجبات + سرمایہ: ${formatRs(bs.total_liabilities_and_equity, currency)}`,
+      leftValueHtml: numSpan(formatRs(bs.total_assets, currency)),
+      leftSubHtml: `واجبات و سرمایہ: ${numSpan(formatRs(bs.total_liabilities_and_equity, currency))}`,
     },
     bodyHtml,
   });
@@ -1058,8 +1088,8 @@ export async function downloadTrialBalancePdf(
           <th style="width:70px;">کوڈ</th>
           <th>اکاؤنٹ</th>
           <th style="width:100px;">قسم</th>
-          <th class="left" style="width:120px;">ڈیبٹ</th>
-          <th class="left" style="width:120px;">کریڈٹ</th>
+          <th class="left" style="width:120px;">بنام (ڈیبٹ)</th>
+          <th class="left" style="width:120px;">جمع (کریڈٹ)</th>
         </tr>
       </thead>
       <tbody>
@@ -1067,11 +1097,11 @@ export async function downloadTrialBalancePdf(
           .map(
             (r) => `
           <tr>
-            <td class="num">${esc(r.code)}</td>
+            <td class="num-cell">${numSpan(r.code)}</td>
             <td class="bold">${esc(r.name)}</td>
             <td>${esc(accountTypeUrdu(r.type))}</td>
-            <td class="num">${r.debit > 0 ? esc(formatMoney(r.debit)) : ''}</td>
-            <td class="num">${r.credit > 0 ? esc(formatMoney(r.credit)) : ''}</td>
+            <td class="num-cell">${r.debit > 0 ? numSpan(formatMoney(r.debit)) : ''}</td>
+            <td class="num-cell">${r.credit > 0 ? numSpan(formatMoney(r.credit)) : ''}</td>
           </tr>`,
           )
           .join('')}
@@ -1079,22 +1109,21 @@ export async function downloadTrialBalancePdf(
       <tfoot>
         <tr>
           <td colspan="3">کل میزان</td>
-          <td class="num">${esc(formatRs(tb.total_debit, currency))}</td>
-          <td class="num">${esc(formatRs(tb.total_credit, currency))}</td>
+          <td class="num-cell">${numSpan(formatRs(tb.total_debit, currency))}</td>
+          <td class="num-cell">${numSpan(formatRs(tb.total_credit, currency))}</td>
         </tr>
       </tfoot>
     </table>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
     title: 'ٹرائل بیلنس',
     meta: {
       rightLabel: 'فعال اکاؤنٹس:',
-      rightValue: `${tb.rows.length} اکاؤنٹس`,
-      leftLabel: 'کل ڈیبٹ / کریڈٹ',
-      leftValue: formatRs(tb.total_debit, currency),
-      leftSub: formatPdfDate(new Date().toISOString().slice(0, 10)),
+      rightValueHtml: `${numSpan(tb.rows.length)} اکاؤنٹس`,
+      leftLabel: 'کل بنام / جمع',
+      leftValueHtml: numSpan(formatRs(tb.total_debit, currency)),
+      leftSubHtml: numSpan(formatPdfDate(new Date().toISOString().slice(0, 10))),
     },
     bodyHtml,
   });
@@ -1103,7 +1132,7 @@ export async function downloadTrialBalancePdf(
 }
 
 export async function downloadGeneralLedgerPdf(
-  profile: BusinessProfile,
+  _profile: BusinessProfile,
   entries: JournalEntryView[],
 ): Promise<void> {
   const orderedEntries = [...entries].reverse();
@@ -1112,12 +1141,12 @@ export async function downloadGeneralLedgerPdf(
     e.lines.forEach((l, idx) => {
       rowsHtml.push(`
         <tr>
-          <td class="num">${idx === 0 ? `#${e.id}` : ''}</td>
-          <td class="num">${idx === 0 ? esc(formatPdfDate(e.date)) : ''}</td>
+          <td class="num-cell">${idx === 0 ? numSpan(`#${e.id}`) : ''}</td>
+          <td class="num-cell">${idx === 0 ? numSpan(formatPdfDate(e.date)) : ''}</td>
           <td>${idx === 0 ? esc(e.description) : ''}</td>
-          <td>${esc(l.code)} ${esc(l.name)}</td>
-          <td class="num">${l.debit > 0 ? esc(formatMoney(l.debit)) : ''}</td>
-          <td class="num">${l.credit > 0 ? esc(formatMoney(l.credit)) : ''}</td>
+          <td>${numSpan(l.code)} ${esc(l.name)}</td>
+          <td class="num-cell">${l.debit > 0 ? numSpan(formatMoney(l.debit)) : ''}</td>
+          <td class="num-cell">${l.credit > 0 ? numSpan(formatMoney(l.credit)) : ''}</td>
         </tr>`);
     });
   }
@@ -1126,12 +1155,12 @@ export async function downloadGeneralLedgerPdf(
     <table>
       <thead>
         <tr>
-          <th style="width:55px;">نمبر</th>
-          <th style="width:90px;">تاریخ</th>
+          <th style="width:60px;">نمبر</th>
+          <th style="width:95px;">تاریخ</th>
           <th>تفصیل</th>
           <th>اکاؤنٹ</th>
-          <th class="left" style="width:90px;">ڈیبٹ</th>
-          <th class="left" style="width:90px;">کریڈٹ</th>
+          <th class="left" style="width:95px;">بنام (ڈیبٹ)</th>
+          <th class="left" style="width:95px;">جمع (کریڈٹ)</th>
         </tr>
       </thead>
       <tbody>
@@ -1141,13 +1170,12 @@ export async function downloadGeneralLedgerPdf(
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
-    title: 'جنرل جرنل لیجر',
+    title: 'روزنامچہ / جنرل لیجر',
     meta: {
-      rightLabel: 'اندراجات:',
-      rightValue: `${entries.length} اندراجات`,
-      leftLabel: 'تاریخ رپورٹ',
-      leftValue: formatPdfDate(new Date().toISOString().slice(0, 10)),
+      rightLabel: 'کل اندراجات:',
+      rightValueHtml: `${numSpan(entries.length)} اندراجات`,
+      leftLabel: 'تاریخ',
+      leftValueHtml: numSpan(formatPdfDate(new Date().toISOString().slice(0, 10))),
     },
     bodyHtml,
   });
@@ -1221,12 +1249,11 @@ export async function downloadStockPdf(
     <table>
       <thead>
         <tr>
-          <th class="center" style="width:38px;">#</th>
+          <th class="center" style="width:45px;">نمبر</th>
           <th>آئٹم کا نام</th>
-          <th class="center" style="width:75px;">یونٹ</th>
-          <th class="left" style="width:140px;">کل خریداری</th>
-          <th class="left" style="width:140px;">کل فروخت</th>
-          <th class="left" style="width:110px;">موجودہ اسٹاک</th>
+          <th class="left" style="width:165px;">کل خریداری (کلو)</th>
+          <th class="left" style="width:165px;">کل فروخت (کلو)</th>
+          <th class="left" style="width:125px;">موجودہ اسٹاک</th>
         </tr>
       </thead>
       <tbody>
@@ -1234,12 +1261,17 @@ export async function downloadStockPdf(
           .map(
             ({ item, purchasedQty, purchasedAmt, soldQty, soldAmt }, idx) => `
           <tr>
-            <td class="center num">${idx + 1}</td>
+            <td class="center">${numSpan(idx + 1)}</td>
             <td class="bold">${esc(item.name)}</td>
-            <td class="center">${esc(item.unit)}</td>
-            <td class="num green">${Number(purchasedQty.toFixed(2))} (${esc(formatRs(purchasedAmt, currency))})</td>
-            <td class="num red">${Number(soldQty.toFixed(2))} (${esc(formatRs(soldAmt, currency))})</td>
-            <td class="num bold">${esc(Number(item.quantity.toFixed(2)))} ${esc(item.unit)}</td>
+            <td class="num-cell">
+              ${numSpan(Number(purchasedQty.toFixed(2)), 'green')} کلو
+              <div class="muted">${numSpan(formatRs(purchasedAmt, currency))}</div>
+            </td>
+            <td class="num-cell">
+              ${numSpan(Number(soldQty.toFixed(2)), 'red')} کلو
+              <div class="muted">${numSpan(formatRs(soldAmt, currency))}</div>
+            </td>
+            <td class="num-cell">${numSpan(Number(item.quantity.toFixed(2)))} کلو</td>
           </tr>`,
           )
           .join('')}
@@ -1251,28 +1283,27 @@ export async function downloadStockPdf(
     ${summaryTableHtml}
     <div class="totals-box">
       <div class="total-line">
-        <span>کل خریداری</span>
-        <span class="num green">${esc(formatRs(grandPurchasedAmt, currency))}</span>
+        <span class="bold">کل خریداری</span>
+        <span>${numSpan(formatRs(grandPurchasedAmt, currency), 'green')}</span>
       </div>
       <div class="total-line">
-        <span>کل فروخت</span>
-        <span class="num red">${esc(formatRs(grandSoldAmt, currency))}</span>
+        <span class="bold">کل فروخت</span>
+        <span>${numSpan(formatRs(grandSoldAmt, currency), 'red')}</span>
       </div>
       <div class="grand-bar">
         <span>کل اسٹاک آئٹمز</span>
-        <span class="num">${items.length}</span>
+        <span>${numSpan(items.length)}</span>
       </div>
     </div>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
-    title: 'اسٹاک بک رپورٹ',
+    title: 'اسٹاک (مال) کی رپورٹ',
     meta: {
-      rightLabel: 'کل اشیاء:',
-      rightValue: `${items.length} آئٹمز`,
-      leftLabel: 'تاریخ رپورٹ',
-      leftValue: formatPdfDate(new Date().toISOString().slice(0, 10)),
+      rightLabel: 'کل آئٹمز:',
+      rightValueHtml: `${numSpan(items.length)} آئٹمز`,
+      leftLabel: 'تاریخ',
+      leftValueHtml: numSpan(formatPdfDate(new Date().toISOString().slice(0, 10))),
     },
     bodyHtml,
   });
@@ -1306,44 +1337,43 @@ export async function downloadStockItemPdf(
       <thead>
         <tr>
           <th>تفصیل</th>
-          <th class="left" style="width:140px;">مقدار / وزن</th>
-          <th class="left" style="width:150px;">کل رقم</th>
+          <th class="left" style="width:150px;">وزن (کلو)</th>
+          <th class="left" style="width:160px;">کل رقم</th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td class="bold">کل خریداری</td>
-          <td class="num green">${Number(purchasedQty.toFixed(2))} کلو</td>
-          <td class="num green bold">${esc(formatRs(purchasedAmt, currency))}</td>
+          <td class="num-cell">${numSpan(Number(purchasedQty.toFixed(2)), 'green')} کلو</td>
+          <td class="num-cell">${numSpan(formatRs(purchasedAmt, currency), 'green')}</td>
         </tr>
         <tr>
           <td class="bold">کل فروخت</td>
-          <td class="num red">${Number(soldQty.toFixed(2))} کلو</td>
-          <td class="num red bold">${esc(formatRs(soldAmt, currency))}</td>
+          <td class="num-cell">${numSpan(Number(soldQty.toFixed(2)), 'red')} کلو</td>
+          <td class="num-cell">${numSpan(formatRs(soldAmt, currency), 'red')}</td>
         </tr>
       </tbody>
     </table>
     <div class="totals-box">
       <div class="total-line">
-        <span>آئٹم کا نام</span>
-        <span class="bold">${esc(item.name)} (${esc(item.unit)})</span>
+        <span class="bold">آئٹم کا نام</span>
+        <span class="bold">${esc(item.name)}</span>
       </div>
       <div class="grand-bar">
         <span>موجودہ اسٹاک</span>
-        <span class="num">${esc(Number(item.quantity.toFixed(2)))} ${esc(item.unit)}</span>
+        <span>${numSpan(Number(item.quantity.toFixed(2)))} کلو</span>
       </div>
     </div>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
-    title: `اسٹاک آئٹم رپورٹ — ${item.name}`,
+    title: `اسٹاک آئٹم کی تفصیل — ${item.name}`,
     meta: {
-      rightLabel: 'آئٹم / یونٹ:',
-      rightValue: `${item.name} (${item.unit})`,
+      rightLabel: 'آئٹم کا نام:',
+      rightValueHtml: esc(item.name),
       leftLabel: 'موجودہ اسٹاک',
-      leftValue: `${Number(item.quantity.toFixed(2))} ${item.unit}`,
-      leftSub: formatPdfDate(new Date().toISOString().slice(0, 10)),
+      leftValueHtml: `${numSpan(Number(item.quantity.toFixed(2)))} کلو`,
+      leftSubHtml: numSpan(formatPdfDate(new Date().toISOString().slice(0, 10))),
     },
     bodyHtml,
   });
@@ -1378,11 +1408,11 @@ export async function downloadNewEntryVoucherPdf(
     <table>
       <thead>
         <tr>
-          <th class="center" style="width:36px;">#</th>
-          <th>پارٹی اکاؤنٹ</th>
+          <th class="center" style="width:45px;">نمبر</th>
+          <th>پارٹی کا نام</th>
           <th>تفصیل</th>
-          <th class="left" style="width:125px;">بنام (آپ نے دیے)</th>
-          <th class="left" style="width:125px;">جمع (آپ نے لیے)</th>
+          <th class="left" style="width:130px;">دیے (بنام)</th>
+          <th class="left" style="width:130px;">لیے (جمع)</th>
         </tr>
       </thead>
       <tbody>
@@ -1390,11 +1420,11 @@ export async function downloadNewEntryVoucherPdf(
           .map(
             (r, idx) => `
           <tr>
-            <td class="center num">${idx + 1}</td>
+            <td class="center">${numSpan(idx + 1)}</td>
             <td class="bold">${esc(r.party_name)}</td>
             <td>${esc(r.memo || '—')}</td>
-            <td class="num red">${r.direction === 'GAVE' ? esc(formatRs(r.amount, currency)) : '—'}</td>
-            <td class="num green">${r.direction === 'GOT' ? esc(formatRs(r.amount, currency)) : '—'}</td>
+            <td class="num-cell">${r.direction === 'GAVE' ? numSpan(formatRs(r.amount, currency), 'red') : '—'}</td>
+            <td class="num-cell">${r.direction === 'GOT' ? numSpan(formatRs(r.amount, currency), 'green') : '—'}</td>
           </tr>`,
           )
           .join('')}
@@ -1402,45 +1432,44 @@ export async function downloadNewEntryVoucherPdf(
     </table>
     <div class="totals-box">
       <div class="total-line">
-        <span>کل بنام (آپ نے دیے)</span>
-        <span class="num red">${esc(formatRs(voucher.totalDebit, currency))}</span>
+        <span class="bold">کل دیے (بنام)</span>
+        <span>${numSpan(formatRs(voucher.totalDebit, currency), 'red')}</span>
       </div>
       <div class="total-line">
-        <span>کل جمع (آپ نے لیے)</span>
-        <span class="num green">${esc(formatRs(voucher.totalCredit, currency))}</span>
+        <span class="bold">کل لیے (جمع)</span>
+        <span>${numSpan(formatRs(voucher.totalCredit, currency), 'green')}</span>
       </div>
       ${
         hasBf
           ? `<div class="total-line">
-        <span>${net === 0 ? 'خالص فرق (برابر)' : net > 0 ? 'خالص جمع (وصولی)' : 'خالص بنام (ادائیگی)'}</span>
-        <span class="num ${net >= 0 ? 'green' : 'red'}">${esc(fmtSigned(net))}</span>
+        <span class="bold">${net === 0 ? 'آج کا خالص فرق (برابر)' : net > 0 ? 'آج کی خالص جمع' : 'آج کی خالص ادائیگی'}</span>
+        <span>${numSpan(fmtSigned(net), net >= 0 ? 'green' : 'red')}</span>
       </div>
       <div class="total-line">
-        <span>پرانا بی ایف (Old B.F)</span>
-        <span class="num">${esc(fmtSigned(voucher.oldBf!))}</span>
+        <span class="bold">پرانا بیلنس (${numSpan('Old B.F')})</span>
+        <span>${numSpan(fmtSigned(voucher.oldBf!))}</span>
       </div>
       <div class="grand-bar">
-        <span>نیا بی ایف (New BF)</span>
-        <span class="num">${esc(fmtSigned(voucher.newBf!))}</span>
+        <span>نیا بیلنس (${numSpan('New B.F')})</span>
+        <span>${numSpan(fmtSigned(voucher.newBf!))}</span>
       </div>`
           : `<div class="grand-bar">
-        <span>${net === 0 ? 'خالص فرق (برابر)' : net > 0 ? 'خالص جمع (وصولی)' : 'خالص بنام (ادائیگی)'}</span>
-        <span class="num">${esc(formatRs(Math.abs(net), currency))}</span>
+        <span>${net === 0 ? 'خالص فرق (برابر)' : net > 0 ? 'خالص جمع' : 'خالص ادائیگی'}</span>
+        <span>${numSpan(formatRs(Math.abs(net), currency))}</span>
       </div>`
       }
     </div>
   `;
 
   const html = buildUrduDocumentHtml({
-    profile,
-    title: `نیو انٹری واؤچر — ${voucher.batchRef}`,
+    title: `روزنامچہ واؤچر — ${voucher.batchRef}`,
     meta: {
       rightLabel: 'واؤچر نمبر:',
-      rightValue: voucher.batchRef,
-      rightSub: `کل اندراجات: ${voucher.rows.length}`,
+      rightValueHtml: numSpan(voucher.batchRef),
+      rightSubHtml: `کل اندراجات: ${numSpan(voucher.rows.length)}`,
       leftLabel: 'تاریخ',
-      leftValue: formatPdfDate(voucher.txDate),
-      leftSub: hasBf ? `Old B.F: ${fmtSigned(voucher.oldBf!)}` : undefined,
+      leftValueHtml: numSpan(formatPdfDate(voucher.txDate)),
+      leftSubHtml: hasBf ? `پرانا بیلنس: ${numSpan(fmtSigned(voucher.oldBf!))}` : undefined,
     },
     bodyHtml,
   });

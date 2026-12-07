@@ -348,6 +348,7 @@ export class AccountingSystem {
         mill_name TEXT NOT NULL DEFAULT '',
         vehicle_number TEXT NOT NULL DEFAULT '',
         labour_amount_cents INTEGER NOT NULL DEFAULT 0,
+        cutting_amount_cents INTEGER NOT NULL DEFAULT 0,
         previous_balance_cents INTEGER NOT NULL DEFAULT 0,
         discount_pct REAL NOT NULL DEFAULT 0,
         tax_amount_cents INTEGER NOT NULL DEFAULT 0,
@@ -544,6 +545,10 @@ export class AccountingSystem {
     const billCols = this.queryAll<{ name: string }>('PRAGMA table_info(bills)').map((c) => c.name);
     if (!billCols.includes('labour_amount_cents')) {
       this.db.run('ALTER TABLE bills ADD COLUMN labour_amount_cents INTEGER NOT NULL DEFAULT 0;');
+      schemaMigrated = true;
+    }
+    if (!billCols.includes('cutting_amount_cents')) {
+      this.db.run('ALTER TABLE bills ADD COLUMN cutting_amount_cents INTEGER NOT NULL DEFAULT 0;');
       schemaMigrated = true;
     }
     if (!billCols.includes('previous_balance_cents')) {
@@ -753,7 +758,14 @@ export class AccountingSystem {
       address: String(input.address ?? cur.address).trim(),
     };
     this.runStmt(
-      `UPDATE business_profile SET business_name = ?, owner_name = ?, phone = ?, currency = ?, address = ? WHERE id = 1`,
+      `INSERT INTO business_profile (id, business_name, owner_name, phone, currency, address)
+       VALUES (1, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         business_name = excluded.business_name,
+         owner_name = excluded.owner_name,
+         phone = excluded.phone,
+         currency = excluded.currency,
+         address = excluded.address`,
       [next.business_name, next.owner_name, next.phone, next.currency, next.address],
     );
     this.persist();
@@ -2127,6 +2139,7 @@ export class AccountingSystem {
     mill_name?: string;
     vehicle_number?: string;
     labour_amount?: number;
+    cutting_amount?: number;
     previous_balance?: number;
     discount_pct?: number;
     tax_amount?: number;
@@ -2150,6 +2163,7 @@ export class AccountingSystem {
     const millName = String(input.mill_name ?? '').trim();
     const vehicleNumber = String(input.vehicle_number ?? '').trim();
     const labourCents = Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0));
+    const cuttingCents = Math.max(0, AccountingSystem.toCents(input.cutting_amount ?? 0));
     const notes = String(input.notes ?? '').trim();
 
     let partyName = isPurchase ? 'Cash Supplier' : 'Cash Sale';
@@ -2212,7 +2226,8 @@ export class AccountingSystem {
       subtotalCents = Math.round(AccountingSystem.toCents(input.total_override) / 100) * 100;
     }
 
-    const totalCents = subtotalCents + labourCents;
+    const chargesCents = labourCents + cuttingCents;
+    const totalCents = subtotalCents + chargesCents;
 
     if (totalCents <= 0) {
       throw new Error('Bill amount must be greater than zero.');
@@ -2224,10 +2239,10 @@ export class AccountingSystem {
     let lines: JournalLineInput[];
     if (isPurchase) {
       const creditCode = partyId ? '2000' : '1000';
-      if (subtotalCents > 0 && labourCents > 0) {
+      if (subtotalCents > 0 && chargesCents > 0) {
         lines = [
           { account_code: '1200', debit: AccountingSystem.centsToFloat(subtotalCents), credit: 0 },
-          { account_code: '5400', debit: AccountingSystem.centsToFloat(labourCents), credit: 0 },
+          { account_code: '5400', debit: AccountingSystem.centsToFloat(chargesCents), credit: 0 },
           { account_code: creditCode, debit: 0, credit: AccountingSystem.centsToFloat(totalCents) },
         ];
       } else {
@@ -2239,9 +2254,9 @@ export class AccountingSystem {
     } else {
       const debitCode = !partyId ? '1000' : '1100';
       lines = [{ account_code: debitCode, debit: AccountingSystem.centsToFloat(totalCents), credit: 0 }];
-      if (subtotalCents > 0 && labourCents > 0) {
+      if (subtotalCents > 0 && chargesCents > 0) {
         lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(subtotalCents) });
-        lines.push({ account_code: '4100', debit: 0, credit: AccountingSystem.centsToFloat(labourCents) });
+        lines.push({ account_code: '4100', debit: 0, credit: AccountingSystem.centsToFloat(chargesCents) });
       } else {
         lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(totalCents) });
       }
@@ -2260,8 +2275,8 @@ export class AccountingSystem {
 
       this.runStmt(
         `INSERT INTO bills
-         (bill_number, bill_type, bill_date, bill_time, party_id, mill_name, vehicle_number, labour_amount_cents, previous_balance_cents, discount_pct, tax_amount_cents, subtotal_cents, total_cents, notes, journal_entry_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
+         (bill_number, bill_type, bill_date, bill_time, party_id, mill_name, vehicle_number, labour_amount_cents, cutting_amount_cents, previous_balance_cents, discount_pct, tax_amount_cents, subtotal_cents, total_cents, notes, journal_entry_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
         [
           billNumber,
           billType,
@@ -2271,6 +2286,7 @@ export class AccountingSystem {
           millName,
           vehicleNumber,
           labourCents,
+          cuttingCents,
           previousBalanceCents,
           subtotalCents,
           totalCents,
@@ -2350,6 +2366,7 @@ export class AccountingSystem {
       mill_name?: string;
       vehicle_number?: string;
       labour_amount?: number;
+      cutting_amount?: number;
       previous_balance?: number;
       discount_pct?: number;
       tax_amount?: number;
@@ -2391,6 +2408,7 @@ export class AccountingSystem {
     const millName = String(input.mill_name ?? '').trim();
     const vehicleNumber = String(input.vehicle_number ?? '').trim();
     const labourCents = Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0));
+    const cuttingCents = Math.max(0, AccountingSystem.toCents(input.cutting_amount ?? 0));
     const previousBalanceCents = Math.round(AccountingSystem.toCents(input.previous_balance ?? 0) / 100) * 100;
     const notes = String(input.notes ?? '').trim();
 
@@ -2438,7 +2456,8 @@ export class AccountingSystem {
       subtotalCents = Math.round(AccountingSystem.toCents(input.total_override) / 100) * 100;
     }
 
-    const totalCents = subtotalCents + labourCents;
+    const chargesCents = labourCents + cuttingCents;
+    const totalCents = subtotalCents + chargesCents;
 
     if (totalCents <= 0) {
       throw new Error('Bill amount must be greater than zero.');
@@ -2449,10 +2468,10 @@ export class AccountingSystem {
     let lines: JournalLineInput[];
     if (isPurchase) {
       const creditCode = partyId ? '2000' : '1000';
-      if (subtotalCents > 0 && labourCents > 0) {
+      if (subtotalCents > 0 && chargesCents > 0) {
         lines = [
           { account_code: '1200', debit: AccountingSystem.centsToFloat(subtotalCents), credit: 0 },
-          { account_code: '5400', debit: AccountingSystem.centsToFloat(labourCents), credit: 0 },
+          { account_code: '5400', debit: AccountingSystem.centsToFloat(chargesCents), credit: 0 },
           { account_code: creditCode, debit: 0, credit: AccountingSystem.centsToFloat(totalCents) },
         ];
       } else {
@@ -2464,9 +2483,9 @@ export class AccountingSystem {
     } else {
       const debitCode = !partyId ? '1000' : '1100';
       lines = [{ account_code: debitCode, debit: AccountingSystem.centsToFloat(totalCents), credit: 0 }];
-      if (subtotalCents > 0 && labourCents > 0) {
+      if (subtotalCents > 0 && chargesCents > 0) {
         lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(subtotalCents) });
-        lines.push({ account_code: '4100', debit: 0, credit: AccountingSystem.centsToFloat(labourCents) });
+        lines.push({ account_code: '4100', debit: 0, credit: AccountingSystem.centsToFloat(chargesCents) });
       } else {
         lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(totalCents) });
       }
@@ -2512,7 +2531,7 @@ export class AccountingSystem {
       this.runStmt(
         `UPDATE bills
          SET bill_number = ?, bill_type = ?, bill_date = ?, party_id = ?, mill_name = ?, vehicle_number = ?,
-             labour_amount_cents = ?, previous_balance_cents = ?, discount_pct = 0, tax_amount_cents = 0,
+             labour_amount_cents = ?, cutting_amount_cents = ?, previous_balance_cents = ?, discount_pct = 0, tax_amount_cents = 0,
              subtotal_cents = ?, total_cents = ?, notes = ?, journal_entry_id = ?
          WHERE id = ?`,
         [
@@ -2523,6 +2542,7 @@ export class AccountingSystem {
           millName,
           vehicleNumber,
           labourCents,
+          cuttingCents,
           previousBalanceCents,
           subtotalCents,
           totalCents,
@@ -2663,6 +2683,7 @@ export class AccountingSystem {
       mill_name: string | null;
       vehicle_number: string | null;
       labour_amount_cents: number | null;
+      cutting_amount_cents: number | null;
       previous_balance_cents: number | null;
       discount_pct: number;
       tax_amount_cents: number;
@@ -2720,6 +2741,7 @@ export class AccountingSystem {
         mill_name: String(b.mill_name || ''),
         vehicle_number: String(b.vehicle_number || ''),
         labour_amount: AccountingSystem.centsToFloat(Number(b.labour_amount_cents ?? 0)),
+        cutting_amount: AccountingSystem.centsToFloat(Number(b.cutting_amount_cents ?? 0)),
         previous_balance: previousBalance,
         discount_pct: Number(b.discount_pct),
         tax_amount: AccountingSystem.centsToFloat(Number(b.tax_amount_cents)),

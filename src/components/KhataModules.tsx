@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CreditCard,
@@ -1154,6 +1154,25 @@ export const BusinessProfileModal: React.FC<BusinessProfileModalProps> = ({
   const [currency, setCurrency] = useState(profile.currency);
   const [address, setAddress] = useState(profile.address);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setBusinessName(profile.business_name);
+      setOwnerName(profile.owner_name);
+      setPhone(profile.phone);
+      setCurrency(profile.currency);
+      setAddress(profile.address);
+      setSaveError(null);
+    }
+  }, [
+    isOpen,
+    profile.business_name,
+    profile.owner_name,
+    profile.phone,
+    profile.currency,
+    profile.address,
+  ]);
 
   if (!isOpen) return null;
 
@@ -1169,6 +1188,7 @@ export const BusinessProfileModal: React.FC<BusinessProfileModalProps> = ({
         onSubmit={async (e) => {
           e.preventDefault();
           setSaving(true);
+          setSaveError(null);
           try {
             await onSave({
               business_name: businessName,
@@ -1178,6 +1198,8 @@ export const BusinessProfileModal: React.FC<BusinessProfileModalProps> = ({
               address,
             });
             onClose();
+          } catch (err) {
+            setSaveError(err instanceof Error ? err.message : 'Failed to save business profile.');
           } finally {
             setSaving(false);
           }
@@ -1194,6 +1216,11 @@ export const BusinessProfileModal: React.FC<BusinessProfileModalProps> = ({
           </button>
         </div>
         <div className="p-5 space-y-3">
+          {saveError && (
+            <div className="px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+              {saveError}
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-slate-600 mb-1">Business Name</label>
             <input

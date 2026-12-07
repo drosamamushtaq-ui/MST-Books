@@ -219,6 +219,7 @@ export interface BillView {
   mill_name: string;
   vehicle_number: string;
   labour_amount: number;
+  cutting_amount: number;
   previous_balance: number;
   discount_pct: number;
   tax_amount: number;

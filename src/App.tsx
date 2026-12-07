@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   BarChart3,
   ChevronRight,
+  Cloud,
   Factory,
   FilePlus2,
   Home,
@@ -20,6 +21,7 @@ import { AllTransactionsView } from './components/AllTransactionsView.tsx';
 import { BillBookViews } from './components/BillBookViews.tsx';
 import { CalculatorEntryScreen } from './components/CalculatorEntryScreen.tsx';
 import { ChoiceBottomSheet } from './components/ChoiceBottomSheet.tsx';
+import { DriveBackupView } from './components/DriveBackupView.tsx';
 import { FinancialViews } from './components/FinancialViews.tsx';
 import { makeEmptyNewEntryRow, NewEntryView } from './components/NewEntryView.tsx';
 import {
@@ -42,9 +44,30 @@ import type {
 } from './types/accounting.ts';
 import { formatMonthLabel, formatRs } from './utils/format.ts';
 import {
+  loadBusinessProfileBackup,
   loadPreviewBackup,
+  saveBusinessProfileBackup,
   syncPreviewBackupFromServer,
 } from './utils/previewPersistence.ts';
+
+const DEFAULT_BUSINESS_PROFILE: BusinessProfile = {
+  business_name: 'Mushtaq Ahmad Traders',
+  owner_name: 'Mushtaq Ahmad',
+  phone: '03047337981',
+  currency: 'Rs',
+  address: 'Main Commercial Market, Lahore',
+};
+
+function isSeedDefaultProfile(p: BusinessProfile): boolean {
+  const addr = p.address.trim();
+  return (
+    p.business_name.trim() === 'Mushtaq Ahmad Traders' &&
+    p.owner_name.trim() === 'Mushtaq Ahmad' &&
+    p.phone.trim() === '03047337981' &&
+    (p.currency || 'Rs').trim() === 'Rs' &&
+    (addr === '' || addr === 'Main Commercial Market, Lahore')
+  );
+}
 
 type ScreenView =
   | 'home'
@@ -55,6 +78,7 @@ type ScreenView =
   | 'steel-mills'
   | 'transactions'
   | 'reports'
+  | 'backup'
   | 'calculator';
 
 const NEW_ENTRY_DRAFT_KEY = 'ledgervoice_new_entry_draft_v1';
@@ -169,6 +193,7 @@ export default function App() {
         throw new Error(serverErr);
       }
       let data = (await res.json()) as DashboardData;
+      let restoredOrSynced = false;
 
       if (!initialSyncDoneRef.current) {
         initialSyncDoneRef.current = true;
@@ -178,7 +203,9 @@ export default function App() {
         if (
           localBackup &&
           (serverMeta.revision === 0 ||
-            localBackup.last_modified_at > serverMeta.last_modified_at)
+            localBackup.revision > serverMeta.revision ||
+            (localBackup.revision === serverMeta.revision &&
+              localBackup.last_modified_at > serverMeta.last_modified_at))
         ) {
           try {
             const restoreRes = await fetch('/api/state/restore', {
@@ -190,14 +217,50 @@ export default function App() {
               const refreshedRes = await fetch('/api/dashboard');
               if (refreshedRes.ok) {
                 data = (await refreshedRes.json()) as DashboardData;
+                restoredOrSynced = true;
               }
             }
           } catch {
             // Fall back to server data if restore request fails
           }
-        } else if (
+        }
+
+        const savedProfile = loadBusinessProfileBackup();
+        if (
+          isSeedDefaultProfile(data.profile) &&
+          savedProfile &&
+          !isSeedDefaultProfile(savedProfile)
+        ) {
+          try {
+            const putRes = await fetch('/api/profile', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(savedProfile),
+            });
+            if (putRes.ok) {
+              const putJson = (await putRes.json()) as { profile?: BusinessProfile };
+              if (putJson.profile) {
+                data.profile = putJson.profile;
+              } else {
+                data.profile = savedProfile;
+              }
+              await syncPreviewBackupFromServer();
+              restoredOrSynced = true;
+            }
+          } catch {
+            // Keep existing profile if auto-sync fails
+          }
+        } else if (!isSeedDefaultProfile(data.profile)) {
+          saveBusinessProfileBackup(data.profile);
+        }
+
+        if (
+          !restoredOrSynced &&
           serverMeta.revision > 0 &&
-          (!localBackup || serverMeta.last_modified_at > localBackup.last_modified_at)
+          (!localBackup ||
+            serverMeta.revision > localBackup.revision ||
+            (serverMeta.revision === localBackup.revision &&
+              serverMeta.last_modified_at > localBackup.last_modified_at))
         ) {
           void syncPreviewBackupFromServer();
         }
@@ -205,12 +268,14 @@ export default function App() {
 
       setDashData(data);
       setLoadError(null);
+      return data;
     } catch (err) {
       setLoadError(
         err instanceof Error
           ? `${err.message} Make sure the local Khata server (npm start or your Windows/NSSM service) is running on port 3000.`
           : 'Could not reach backend server (/api/dashboard). Start the local server on port 3000.',
       );
+      return null;
     } finally {
       setLoadingDash(false);
     }
@@ -352,13 +417,8 @@ export default function App() {
     return data as T;
   };
 
-  const profile: BusinessProfile = dashData?.profile ?? {
-    business_name: 'Mushtaq Ahmad Traders',
-    owner_name: 'Mushtaq Ahmad',
-    phone: '03047337981',
-    currency: 'Rs',
-    address: '',
-  };
+  const profile: BusinessProfile =
+    dashData?.profile ?? loadBusinessProfileBackup() ?? DEFAULT_BUSINESS_PROFILE;
 
   const partyTotals = useMemo(() => {
     let give = 0;
@@ -419,6 +479,7 @@ export default function App() {
     { id: 'steel-mills', label: 'Steel Mills', icon: Factory },
     { id: 'transactions', label: 'All Entries', icon: LayoutGrid },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
+    { id: 'backup', label: 'Drive Backup', icon: Cloud },
   ];
 
   const sidebarItems: Array<{ id: ScreenView; label: string; icon: typeof Home }> = [
@@ -430,6 +491,7 @@ export default function App() {
     { id: 'stock', label: 'Stock Book', icon: Package },
     { id: 'transactions', label: 'All Transactions', icon: LayoutGrid },
     { id: 'reports', label: 'Profit & Loss', icon: BarChart3 },
+    { id: 'backup', label: 'Drive Backup', icon: Cloud },
   ];
 
   const summary = dashData?.reports.summary;
@@ -633,7 +695,7 @@ export default function App() {
                     </h2>
 
                     <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-4 sm:p-5">
-                      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 sm:gap-4">
                         {khataTiles.map((tile) => {
                           const Icon = tile.icon;
                           return (
@@ -977,6 +1039,28 @@ export default function App() {
                   onBack={() => navigateTo('home')}
                 />
               )}
+
+              {/* GOOGLE DRIVE BACKUP & RESTORE */}
+              {screen === 'backup' && (
+                <DriveBackupView
+                  profile={profile}
+                  summary={{
+                    parties: dashData?.parties.length ?? 0,
+                    bills: dashData?.bills.length ?? 0,
+                    stock_items: dashData?.stock.length ?? 0,
+                    steel_mills: dashData?.steel_mills.length ?? 0,
+                    transactions: dashData?.all_transactions.length ?? 0,
+                  }}
+                  onBackHome={() => navigateTo('home')}
+                  onRestored={async () => {
+                    const restored = await refreshDashboard();
+                    if (restored?.profile) {
+                      saveBusinessProfileBackup(restored.profile);
+                    }
+                    await syncPreviewBackupFromServer();
+                  }}
+                />
+              )}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -1072,14 +1156,20 @@ export default function App() {
       />
 
       {/* Business Profile Editor */}
-      <BusinessProfileModal
-        isOpen={profileModalOpen}
-        profile={profile}
-        onClose={() => setProfileModalOpen(false)}
-        onSave={async (nextProfile) => {
-          await apiPut('/api/profile', nextProfile);
-        }}
-      />
+      {profileModalOpen && (
+        <BusinessProfileModal
+          isOpen={profileModalOpen}
+          profile={profile}
+          onClose={() => setProfileModalOpen(false)}
+          onSave={async (nextProfile) => {
+            const res = await apiPut<{ ok: boolean; profile: BusinessProfile }>(
+              '/api/profile',
+              nextProfile,
+            );
+            saveBusinessProfileBackup(res?.profile ?? nextProfile);
+          }}
+        />
+      )}
     </div>
   );
 }
