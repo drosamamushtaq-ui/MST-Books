@@ -426,6 +426,103 @@ export class AccountingAgent {
     return JSON.parse(raw) as AiExtractedTransaction;
   }
 
+  async translateTextsToUrdu(texts: string[]): Promise<Record<string, string>> {
+    const uniqueInputs: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of texts) {
+      const trimmed = String(raw ?? '').trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      if (!/[A-Za-z]/.test(trimmed)) continue;
+      seen.add(trimmed);
+      uniqueInputs.push(trimmed);
+    }
+
+    if (uniqueInputs.length === 0) {
+      return {};
+    }
+
+    const ai = this.getClient();
+    const results: Record<string, string> = {};
+    const CHUNK_SIZE = 80;
+
+    for (let i = 0; i < uniqueInputs.length; i += CHUNK_SIZE) {
+      const chunk = uniqueInputs.slice(i, i + CHUNK_SIZE);
+      const systemInstruction = [
+        'You are a native Pakistani Urdu accountant and calligrapher converting business, Khata, scrap metal, and steel trade text (party names, mill names, item names, item details, notes, account names, memos) from English or Roman Urdu into grammatically accurate, natural Pakistani Urdu script.',
+        'Rules:',
+        '1. Proper names (people, traders, mills, companies, cities): transliterate accurately into standard Pakistani Urdu spelling (e.g., "Haji Ahmad" -> "حاجی احمد", "Mushtaq Ahmad Traders" -> "مشتاق احمد ٹریڈرز", "Al-Rehman Steel Mill" -> "الرحمان اسٹیل مل", "Bilal Iron Store" -> "بلال آئرن اسٹور", "Ittefaq Mill" -> "اتفاق مل", "Zulfiqar" -> "ذوالفقار"). Never invent awkward phonetic spellings.',
+        '2. Pakistani scrap & steel mandi terms — ALWAYS use authentic Urdu trade names:',
+        '   - "AQT" or "Arhat Qainchi Tok" -> "آڑھت قینچی ٹوک"',
+        '   - "AT" or "Arhat Tok" -> "آڑھت ٹوک"',
+        '   - "Nigger" or "Naggar" or "Nagar" -> "نگر"',
+        '   - "Daig" or "Deg" -> "دیگ"',
+        '   - "Bora" -> "بورا"',
+        '   - "Chaant" or "Chant" -> "چھانٹ"',
+        '   - "Sarya" -> "سریا"',
+        '   - "Gardar" or "Gadar" -> "گارڈر"',
+        '   - "TR 700 G" -> "ٹی آر 700 جی" (same pattern for 600, 800, 900, 1000)',
+        '   - "Heavy" -> "ہیوی", "Light" -> "لائٹ", "ft"/"feet" -> "فٹ", "inch" -> "انچ", "Pcs" -> "عدد", "kg" -> "کلو", "Mann" -> "من"',
+        '3. Notes, memos, and descriptions: translate into crisp, grammatically correct Pakistani Urdu (correct gender/number agreement, proper postpositions کا/کی/کے/سے/کو/میں, proper punctuation with no space before ، ۔ :).',
+        '4. Preserve all numbers, weights, fractions, dimensions, and codes in ASCII digits (e.g., "1/2" -> "1/2", "6*4" -> "6*4", "20 ft" -> "20 فٹ", "1\\" inch" -> "1 انچ").',
+        '5. If input already contains Urdu text, proofread and correct spelling, grammar, and spacing without altering numbers or proper names.',
+        '6. Return one JSON object for every input item with exact "source" string and refined "urdu" string.',
+      ].join('\n');
+
+      const invoke = async () =>
+        ai.models.generateContent({
+          model: 'gemini-helium',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Convert/refine each string into proper, grammatically correct Pakistani Urdu:\n${JSON.stringify(chunk)}`,
+                },
+              ],
+            },
+          ],
+          config: {
+            systemInstruction,
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  source: { type: Type.STRING },
+                  urdu: { type: Type.STRING },
+                },
+                required: ['source', 'urdu'],
+              },
+            },
+          },
+        });
+
+      let response;
+      try {
+        response = await invoke();
+      } catch {
+        await new Promise((r) => setTimeout(r, 450));
+        response = await invoke();
+      }
+
+      const rawJson = (response.text ?? '[]').trim();
+      const parsed = JSON.parse(rawJson) as Array<{ source?: string; urdu?: string }>;
+      if (Array.isArray(parsed)) {
+        for (const row of parsed) {
+          const src = String(row?.source ?? '').trim();
+          const urdu = String(row?.urdu ?? '').trim();
+          if (src && urdu) {
+            results[src] = urdu;
+          }
+        }
+      }
+    }
+
+    return results;
+  }
+
   async runAiCommand(userCommand: string): Promise<{ reply: string; toolsUsed: CommandTrace[] }> {
     const ai = this.getClient();
 

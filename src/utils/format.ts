@@ -278,5 +278,5 @@ export function amountToUrduWords(amount: number | undefined | null): string {
   if (thousands > 0) parts.push(`${URDU_0_TO_99[thousands]} ہزار`);
   if (rest > 0) parts.push(urduBelow1000(rest));
 
-  return `${parts.join(' ')} روپے`;
+  return `${parts.join(' ')} روپے صرف`;
 }

@@ -436,6 +436,20 @@ async function startServer() {
     }
   });
 
+  app.post('/api/ai/to-urdu', async (req, res) => {
+    try {
+      const rawTexts = Array.isArray(req.body?.texts) ? req.body.texts : [];
+      const texts = rawTexts.map((t: unknown) => String(t ?? '')).slice(0, 300);
+      const translations = await agent.translateTextsToUrdu(texts);
+      res.json({ ok: true, translations });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Urdu conversion failed.',
+      });
+    }
+  });
+
   app.post('/api/command', async (req, res) => {
     const command = String(req.body?.command ?? '').trim();
     const mode = req.body?.mode === 'offline' ? 'offline' : 'ai';

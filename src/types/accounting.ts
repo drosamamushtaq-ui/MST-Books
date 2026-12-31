@@ -186,15 +186,19 @@ export interface SteelMill {
   created_at: string;
 }
 
+export type BillCategory = 'SCRAP' | 'NEW_PRODUCT';
+
 export interface StockBillAssociation {
   bill_id: number;
   bill_number: string;
   bill_type: 'BILL' | 'PURCHASE_BILL';
+  bill_category?: BillCategory;
   bill_date: string;
   party_name: string;
   qty: number;
+  unit?: string;
   rate: number;
-  rate_unit: 'KG' | 'MANN';
+  rate_unit: 'KG' | 'MANN' | 'UNIT';
   amount: number;
 }
 
@@ -202,9 +206,12 @@ export interface BillLineItem {
   id?: number;
   stock_item_id?: number | null;
   item_name: string;
+  item_detail?: string;
+  piece_qty?: number; // product count/quantity (written before product name on NEW_PRODUCT bills)
   qty: number; // weight in kg
+  unit?: string; // e.g., 'kg', 'Qty'
   rate: number;
-  rate_unit: 'KG' | 'MANN';
+  rate_unit: 'KG' | 'MANN' | 'UNIT';
   amount: number;
 }
 
@@ -212,6 +219,7 @@ export interface BillView {
   id: number;
   bill_number: string;
   bill_type: 'BILL' | 'PURCHASE_BILL';
+  bill_category: BillCategory;
   bill_date: string;
   bill_time: string;
   party_id: number | null;
@@ -220,6 +228,9 @@ export interface BillView {
   vehicle_number: string;
   labour_amount: number;
   cutting_amount: number;
+  qty_loading_amount: number;
+  weight_loading_amount: number;
+  discount_amount: number;
   previous_balance: number;
   discount_pct: number;
   tax_amount: number;

@@ -35,6 +35,7 @@ import {
   getItemStandardRate,
   isAqtItemName,
   isAqtLinkedItemName,
+  isSteelProductStockName,
 } from '../utils/stockRates.ts';
 import { AmountInput } from './AmountInput.tsx';
 
@@ -170,6 +171,9 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
         name: editName.trim(),
         sale_price: Math.max(0, parsedRate),
       });
+      if (isAqtItemName(editingItem.name) || isAqtItemName(editName)) {
+        onChangeActiveAqtRate(null);
+      }
       setEditingItem(null);
     } finally {
       setSavingEdit(false);
@@ -267,10 +271,10 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
         <div className="bg-[#FFF6F2] rounded-2xl border border-[#FCD6C6] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <p className="text-xs font-bold text-[#D9381E]">
-              AQT Sale Rate Benchmark (Standard: {formatRs(aqtStandardRate, profile.currency)})
+              AQT Benchmark Rate (Standard: {formatRs(aqtStandardRate, profile.currency)})
             </p>
             <p className="text-[11px] text-slate-600">
-              Change AQT rate for today&apos;s sales — Nigger, AT, Chaant &amp; Bora automatically shift by the same difference.
+              Change AQT rate for Scrap Sale &amp; Purchase bills — AT, Nigger, Bora &amp; Chaant automatically shift by the same difference.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -343,6 +347,9 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
             const isAqt = isAqtItemName(item.name);
             const showAdjustedBadge =
               (isAqt || isLinked) && aqtDelta !== 0 && activeSaleRate > 0 && activeSaleRate !== stdRate;
+            const npLinkUnit = info?.links.find((l) => l.bill_category === 'NEW_PRODUCT')?.unit;
+            const stockUnitLabel =
+              npLinkUnit || isSteelProductStockName(item.name) ? npLinkUnit || item.unit || 'Pcs' : 'kg';
 
             return (
               <div
@@ -386,13 +393,13 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
                         <span>
                           Purchased:{' '}
                           <strong className="font-mono text-[#0E8A3E]">
-                            {Number(purchasedQty.toFixed(2))} kg ({formatRs(purchasedAmt, profile.currency)})
+                            {Number(purchasedQty.toFixed(2))} {stockUnitLabel} ({formatRs(purchasedAmt, profile.currency)})
                           </strong>
                         </span>
                         <span>
                           Sold:{' '}
                           <strong className="font-mono text-[#C62828]">
-                            {Number(soldQty.toFixed(2))} kg ({formatRs(soldAmt, profile.currency)})
+                            {Number(soldQty.toFixed(2))} {stockUnitLabel} ({formatRs(soldAmt, profile.currency)})
                           </strong>
                         </span>
                       </div>
@@ -546,6 +553,11 @@ export const StockBookView: React.FC<StockBookViewProps> = ({
                   placeholder="0"
                   className="w-full h-10 px-3 text-sm font-mono border border-slate-300 rounded-xl"
                 />
+                {(isAqtItemName(editingItem.name) || isAqtItemName(editName)) && (
+                  <p className="text-[11px] text-[#D9381E] mt-1.5">
+                    Updating AQT&apos;s rate automatically shifts AT, Nigger, Bora &amp; Chaant by the same difference.
+                  </p>
+                )}
               </div>
               <button
                 type="submit"

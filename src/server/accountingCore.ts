@@ -6,6 +6,7 @@ import initSqlJs, { type Database, type SqlJsStatic, type SqlValue } from 'sql.j
 import type {
   AccountBalance,
   AccountType,
+  BillCategory,
   BillLineItem,
   BillView,
   BusinessProfile,
@@ -26,6 +27,7 @@ import type {
   TrialBalanceRow,
   UnifiedTransaction,
 } from '../types/accounting.ts';
+import { STEEL_PRODUCT_STOCK_ITEMS } from '../utils/stockRates.ts';
 
 const VALID_TYPES = new Set<AccountType>(['ASSET', 'LIABILITY', 'EQUITY', 'REVENUE', 'EXPENSE']);
 const DEBIT_NORMAL = new Set<AccountType>(['ASSET', 'EXPENSE']);
@@ -342,6 +344,7 @@ export class AccountingSystem {
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         bill_number TEXT NOT NULL,
         bill_type TEXT NOT NULL CHECK(bill_type IN ('BILL','COUNTER_SALE','PURCHASE_BILL')),
+        bill_category TEXT NOT NULL DEFAULT 'SCRAP',
         bill_date TEXT NOT NULL,
         bill_time TEXT NOT NULL,
         party_id INTEGER REFERENCES parties(id),
@@ -349,6 +352,9 @@ export class AccountingSystem {
         vehicle_number TEXT NOT NULL DEFAULT '',
         labour_amount_cents INTEGER NOT NULL DEFAULT 0,
         cutting_amount_cents INTEGER NOT NULL DEFAULT 0,
+        qty_loading_amount_cents INTEGER NOT NULL DEFAULT 0,
+        weight_loading_amount_cents INTEGER NOT NULL DEFAULT 0,
+        discount_amount_cents INTEGER NOT NULL DEFAULT 0,
         previous_balance_cents INTEGER NOT NULL DEFAULT 0,
         discount_pct REAL NOT NULL DEFAULT 0,
         tax_amount_cents INTEGER NOT NULL DEFAULT 0,
@@ -363,7 +369,10 @@ export class AccountingSystem {
         bill_id INTEGER NOT NULL REFERENCES bills(id) ON DELETE CASCADE,
         stock_item_id INTEGER REFERENCES stock_items(id),
         item_name TEXT NOT NULL,
+        item_detail TEXT NOT NULL DEFAULT '',
+        piece_qty REAL NOT NULL DEFAULT 0,
         qty REAL NOT NULL DEFAULT 1,
+        unit TEXT NOT NULL DEFAULT 'kg',
         rate_cents INTEGER NOT NULL DEFAULT 0,
         rate_unit TEXT NOT NULL DEFAULT 'KG',
         amount_cents INTEGER NOT NULL DEFAULT 0
@@ -563,10 +572,20 @@ export class AccountingSystem {
       this.db.run("ALTER TABLE bills ADD COLUMN vehicle_number TEXT NOT NULL DEFAULT '';");
       schemaMigrated = true;
     }
-
-    const billItemCols = this.queryAll<{ name: string }>('PRAGMA table_info(bill_items)').map((c) => c.name);
-    if (!billItemCols.includes('rate_unit')) {
-      this.db.run("ALTER TABLE bill_items ADD COLUMN rate_unit TEXT NOT NULL DEFAULT 'KG';");
+    if (!billCols.includes('bill_category')) {
+      this.db.run("ALTER TABLE bills ADD COLUMN bill_category TEXT NOT NULL DEFAULT 'SCRAP';");
+      schemaMigrated = true;
+    }
+    if (!billCols.includes('discount_amount_cents')) {
+      this.db.run('ALTER TABLE bills ADD COLUMN discount_amount_cents INTEGER NOT NULL DEFAULT 0;');
+      schemaMigrated = true;
+    }
+    if (!billCols.includes('qty_loading_amount_cents')) {
+      this.db.run('ALTER TABLE bills ADD COLUMN qty_loading_amount_cents INTEGER NOT NULL DEFAULT 0;');
+      schemaMigrated = true;
+    }
+    if (!billCols.includes('weight_loading_amount_cents')) {
+      this.db.run('ALTER TABLE bills ADD COLUMN weight_loading_amount_cents INTEGER NOT NULL DEFAULT 0;');
       schemaMigrated = true;
     }
 
@@ -585,15 +604,18 @@ export class AccountingSystem {
             bill_id INTEGER NOT NULL REFERENCES bills(id) ON DELETE CASCADE,
             stock_item_id INTEGER REFERENCES stock_items(id),
             item_name TEXT NOT NULL,
+            item_detail TEXT NOT NULL DEFAULT '',
+            piece_qty REAL NOT NULL DEFAULT 0,
             qty REAL NOT NULL DEFAULT 1,
+            unit TEXT NOT NULL DEFAULT 'kg',
             rate_cents INTEGER NOT NULL DEFAULT 0,
             rate_unit TEXT NOT NULL DEFAULT 'KG',
             amount_cents INTEGER NOT NULL DEFAULT 0
           );
         `);
         this.db.run(
-          `INSERT INTO bill_items (id, bill_id, stock_item_id, item_name, qty, rate_cents, rate_unit, amount_cents)
-           SELECT id, bill_id, stock_item_id, item_name, qty, rate_cents, COALESCE(rate_unit, 'KG'), amount_cents
+          `INSERT INTO bill_items (id, bill_id, stock_item_id, item_name, item_detail, piece_qty, qty, unit, rate_cents, rate_unit, amount_cents)
+           SELECT id, bill_id, stock_item_id, item_name, '', 0, qty, 'kg', rate_cents, COALESCE(rate_unit, 'KG'), amount_cents
            FROM bill_items_fix_mig;`,
         );
         this.db.run('DROP TABLE bill_items_fix_mig;');
@@ -605,6 +627,130 @@ export class AccountingSystem {
       } finally {
         this.db.run('PRAGMA foreign_keys = ON;');
         this.db.run('PRAGMA legacy_alter_table = OFF;');
+      }
+    }
+
+    const billItemCols = this.queryAll<{ name: string }>('PRAGMA table_info(bill_items)').map((c) => c.name);
+    if (!billItemCols.includes('rate_unit')) {
+      this.db.run("ALTER TABLE bill_items ADD COLUMN rate_unit TEXT NOT NULL DEFAULT 'KG';");
+      schemaMigrated = true;
+    }
+    if (!billItemCols.includes('unit')) {
+      this.db.run("ALTER TABLE bill_items ADD COLUMN unit TEXT NOT NULL DEFAULT 'kg';");
+      schemaMigrated = true;
+    }
+    if (!billItemCols.includes('item_detail')) {
+      this.db.run("ALTER TABLE bill_items ADD COLUMN item_detail TEXT NOT NULL DEFAULT '';");
+      schemaMigrated = true;
+    }
+    if (!billItemCols.includes('piece_qty')) {
+      this.db.run('ALTER TABLE bill_items ADD COLUMN piece_qty REAL NOT NULL DEFAULT 0;');
+      schemaMigrated = true;
+    }
+
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS app_migrations (
+        name TEXT PRIMARY KEY,
+        applied_at TEXT NOT NULL
+      );
+    `);
+
+    const migratedNpPieceQty = this.queryOne<{ name: string }>(
+      "SELECT name FROM app_migrations WHERE name = 'migrate_np_piece_qty_v1'",
+    );
+    if (!migratedNpPieceQty) {
+      this.db.run('BEGIN TRANSACTION;');
+      try {
+        this.db.run(`
+          UPDATE bill_items
+          SET piece_qty = qty, qty = 0
+          WHERE piece_qty = 0
+            AND LOWER(COALESCE(unit, '')) != 'kg'
+            AND bill_id IN (SELECT id FROM bills WHERE bill_category = 'NEW_PRODUCT');
+        `);
+        this.db.run(`
+          UPDATE bill_items
+          SET rate_unit = 'KG'
+          WHERE bill_id IN (SELECT id FROM bills WHERE bill_category = 'NEW_PRODUCT');
+        `);
+        this.runStmt(
+          "INSERT OR IGNORE INTO app_migrations (name, applied_at) VALUES ('migrate_np_piece_qty_v1', ?)",
+          [new Date().toISOString()],
+        );
+        this.db.run('COMMIT;');
+        schemaMigrated = true;
+      } catch (err) {
+        this.db.run('ROLLBACK;');
+        throw err;
+      }
+    }
+
+    const seededProducts = this.queryOne<{ name: string }>(
+      "SELECT name FROM app_migrations WHERE name = 'seed_steel_products_stock_v1'",
+    );
+    if (!seededProducts) {
+      const existingNames = new Set(
+        this.queryAll<{ name: string }>('SELECT name FROM stock_items').map((r) =>
+          String(r.name || '')
+            .trim()
+            .toLowerCase(),
+        ),
+      );
+      this.db.run('BEGIN TRANSACTION;');
+      try {
+        // Insert in reverse order so Stock Book (ORDER BY id DESC) displays TR 600 G -> Gardar 7*4 top-down
+        for (const item of [...STEEL_PRODUCT_STOCK_ITEMS].reverse()) {
+          if (!existingNames.has(item.name.trim().toLowerCase())) {
+            this.runStmt(
+              `INSERT INTO stock_items (name, sku, unit, sale_price_cents, purchase_price_cents, quantity, low_stock_alert)
+               VALUES (?, ?, ?, 0, 0, 0, 5)`,
+              [item.name, item.sku, item.unit],
+            );
+            existingNames.add(item.name.trim().toLowerCase());
+          }
+        }
+        this.runStmt(
+          "INSERT OR IGNORE INTO app_migrations (name, applied_at) VALUES ('seed_steel_products_stock_v1', ?)",
+          [new Date().toISOString()],
+        );
+        this.db.run('COMMIT;');
+        schemaMigrated = true;
+      } catch (err) {
+        this.db.run('ROLLBACK;');
+        throw err;
+      }
+    }
+
+    const renamedGardar = this.queryOne<{ name: string }>(
+      "SELECT name FROM app_migrations WHERE name = 'rename_gadar_to_gardar_v1'",
+    );
+    if (!renamedGardar) {
+      const renames: Array<[string, string]> = [
+        ['Gadar 6*4', 'Gardar 6*4'],
+        ['Gadar 8*4', 'Gardar 8*4'],
+        ['Gadar 7*4', 'Gardar 7*4'],
+      ];
+      this.db.run('BEGIN TRANSACTION;');
+      try {
+        for (const [oldName, newName] of renames) {
+          this.runStmt(
+            'UPDATE stock_items SET name = ? WHERE LOWER(TRIM(name)) = LOWER(?)',
+            [newName, oldName],
+          );
+          this.runStmt(
+            'UPDATE bill_items SET item_name = ? WHERE LOWER(TRIM(item_name)) = LOWER(?)',
+            [newName, oldName],
+          );
+        }
+        this.runStmt(
+          "INSERT OR IGNORE INTO app_migrations (name, applied_at) VALUES ('rename_gadar_to_gardar_v1', ?)",
+          [new Date().toISOString()],
+        );
+        this.db.run('COMMIT;');
+        schemaMigrated = true;
+      } catch (err) {
+        this.db.run('ROLLBACK;');
+        throw err;
       }
     }
 
@@ -678,6 +824,7 @@ export class AccountingSystem {
     const defaultStandardRates: Record<string, number> = {
       aqt: 5000,
       nigger: 4900,
+      at: 4700,
       chaant: 4500,
       bora: 3900,
     };
@@ -2000,11 +2147,88 @@ export class AccountingSystem {
         ? Math.max(0, Number(input.low_stock_alert) || 0)
         : Number(existing.low_stock_alert);
 
-    this.runStmt(
-      'UPDATE stock_items SET name = ?, sale_price_cents = ?, purchase_price_cents = ?, low_stock_alert = ? WHERE id = ?',
-      [nextName, nextSaleCents, nextPurchaseCents, nextAlert, itemId],
-    );
-    this.persist();
+    const isAqtItem =
+      existing.name.trim().toLowerCase() === 'aqt' ||
+      nextName.trim().toLowerCase() === 'aqt';
+    const prevSaleCents = Number(existing.sale_price_cents);
+    const prevPurchaseCents = Number(existing.purchase_price_cents);
+
+    this.db.run('BEGIN TRANSACTION;');
+    try {
+      this.runStmt(
+        'UPDATE stock_items SET name = ?, sale_price_cents = ?, purchase_price_cents = ?, low_stock_alert = ? WHERE id = ?',
+        [nextName, nextSaleCents, nextPurchaseCents, nextAlert, itemId],
+      );
+
+      if (isAqtItem) {
+        const linkedDefaults: Record<string, number> = {
+          nigger: 4900,
+          at: 4700,
+          chaant: 4500,
+          bora: 3900,
+        };
+        if (
+          input.sale_price !== undefined &&
+          nextSaleCents > 0 &&
+          nextSaleCents !== prevSaleCents
+        ) {
+          const basePrevSale = prevSaleCents > 0 ? prevSaleCents : AccountingSystem.toCents(5000);
+          const saleDeltaCents = nextSaleCents - basePrevSale;
+          if (saleDeltaCents !== 0) {
+            const linkedRows = this.queryAll<{
+              id: number;
+              name: string;
+              sale_price_cents: number;
+            }>(
+              "SELECT id, name, sale_price_cents FROM stock_items WHERE id != ? AND LOWER(TRIM(name)) IN ('nigger', 'at', 'chaant', 'bora')",
+              [itemId],
+            );
+            for (const row of linkedRows) {
+              const key = String(row.name || '').trim().toLowerCase();
+              const curSale =
+                Number(row.sale_price_cents) > 0
+                  ? Number(row.sale_price_cents)
+                  : AccountingSystem.toCents(linkedDefaults[key] ?? 0);
+              if (curSale > 0) {
+                const shifted = Math.max(0, curSale + saleDeltaCents);
+                this.runStmt('UPDATE stock_items SET sale_price_cents = ? WHERE id = ?', [
+                  shifted,
+                  row.id,
+                ]);
+              }
+            }
+          }
+        }
+        if (
+          input.purchase_price !== undefined &&
+          prevPurchaseCents > 0 &&
+          nextPurchaseCents > 0 &&
+          nextPurchaseCents !== prevPurchaseCents
+        ) {
+          const purchaseDeltaCents = nextPurchaseCents - prevPurchaseCents;
+          const linkedRows = this.queryAll<{
+            id: number;
+            purchase_price_cents: number;
+          }>(
+            "SELECT id, purchase_price_cents FROM stock_items WHERE id != ? AND LOWER(TRIM(name)) IN ('nigger', 'at', 'chaant', 'bora') AND purchase_price_cents > 0",
+            [itemId],
+          );
+          for (const row of linkedRows) {
+            const shifted = Math.max(0, Number(row.purchase_price_cents) + purchaseDeltaCents);
+            this.runStmt('UPDATE stock_items SET purchase_price_cents = ? WHERE id = ?', [
+              shifted,
+              row.id,
+            ]);
+          }
+        }
+      }
+
+      this.db.run('COMMIT;');
+      this.persist();
+    } catch (err) {
+      this.db.run('ROLLBACK;');
+      throw err;
+    }
     return this.getStockItems().find((i) => i.id === itemId)!;
   }
 
@@ -2134,12 +2358,16 @@ export class AccountingSystem {
   createBill(input: {
     bill_number?: string;
     bill_type?: 'BILL' | 'COUNTER_SALE' | 'PURCHASE_BILL';
+    bill_category?: BillCategory;
     bill_date?: string;
     party_id?: number | null;
     mill_name?: string;
     vehicle_number?: string;
     labour_amount?: number;
     cutting_amount?: number;
+    qty_loading_amount?: number;
+    weight_loading_amount?: number;
+    discount_amount?: number;
     previous_balance?: number;
     discount_pct?: number;
     tax_amount?: number;
@@ -2148,22 +2376,43 @@ export class AccountingSystem {
     items?: Array<{
       stock_item_id?: number | null;
       item_name: string;
+      item_detail?: string;
+      piece_qty?: number;
       qty: number;
+      unit?: string;
       rate: number;
-      rate_unit?: 'KG' | 'MANN';
+      rate_unit?: 'KG' | 'MANN' | 'UNIT';
       amount?: number;
     }>;
   }): BillView {
     const billType: 'BILL' | 'PURCHASE_BILL' =
       input.bill_type === 'PURCHASE_BILL' ? 'PURCHASE_BILL' : 'BILL';
+    const billCategory: BillCategory =
+      input.bill_category === 'NEW_PRODUCT' ? 'NEW_PRODUCT' : 'SCRAP';
     const isPurchase = billType === 'PURCHASE_BILL';
+    const isNewProduct = billCategory === 'NEW_PRODUCT';
     const billDate = (input.bill_date || '').trim() || AccountingSystem.todayIso();
     const billTime = AccountingSystem.nowTime();
     const partyId = input.party_id ? Number(input.party_id) : null;
-    const millName = String(input.mill_name ?? '').trim();
+    const millName = isNewProduct ? '' : String(input.mill_name ?? '').trim();
     const vehicleNumber = String(input.vehicle_number ?? '').trim();
-    const labourCents = Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0));
-    const cuttingCents = Math.max(0, AccountingSystem.toCents(input.cutting_amount ?? 0));
+    const qtyLoadingCents = isNewProduct
+      ? Math.max(0, AccountingSystem.toCents(input.qty_loading_amount ?? 0))
+      : 0;
+    const weightLoadingCents = isNewProduct
+      ? Math.max(0, AccountingSystem.toCents(input.weight_loading_amount ?? 0))
+      : 0;
+    const labourCents = isNewProduct
+      ? qtyLoadingCents + weightLoadingCents > 0
+        ? qtyLoadingCents + weightLoadingCents
+        : Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0))
+      : Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0));
+    const cuttingCents = isNewProduct
+      ? 0
+      : Math.max(0, AccountingSystem.toCents(input.cutting_amount ?? 0));
+    const discountCentsRaw = isNewProduct
+      ? Math.max(0, Math.round(AccountingSystem.toCents(input.discount_amount ?? 0) / 100) * 100)
+      : 0;
     const notes = String(input.notes ?? '').trim();
 
     let partyName = isPurchase ? 'Cash Supplier' : 'Cash Sale';
@@ -2194,17 +2443,42 @@ export class AccountingSystem {
     const cleanItems: Array<{
       stock_item_id: number | null;
       item_name: string;
+      item_detail: string;
+      piece_qty: number;
       qty: number;
+      unit: string;
       rate_cents: number;
-      rate_unit: 'KG' | 'MANN';
+      rate_unit: 'KG' | 'MANN' | 'UNIT';
       amount_cents: number;
     }> = [];
 
     for (const it of items) {
-      const qty = Math.max(0.01, Number(it.qty ?? 1) || 1);
+      const pieceQty = isNewProduct ? Math.max(0, Number(it.piece_qty ?? 0) || 0) : 0;
+      const qty = isNewProduct ? Math.max(0, Number(it.qty ?? 0) || 0) : Math.max(0.01, Number(it.qty ?? 1) || 1);
       const rateCents = AccountingSystem.toCents(it.rate ?? 0);
-      const rateUnit: 'KG' | 'MANN' = it.rate_unit === 'MANN' ? 'MANN' : 'KG';
-      const effectiveQty = rateUnit === 'MANN' ? qty / 37.324 : qty;
+      const rateUnit: 'KG' | 'MANN' | 'UNIT' = isNewProduct
+        ? 'KG'
+        : it.rate_unit === 'MANN'
+          ? 'MANN'
+          : it.rate_unit === 'UNIT'
+            ? 'UNIT'
+            : 'KG';
+      const unitStr = isNewProduct
+        ? qty > 0 && pieceQty > 0
+          ? 'Qty+kg'
+          : pieceQty > 0
+            ? 'Qty'
+            : 'kg'
+        : String(it.unit ?? 'kg').trim() || 'kg';
+      const effectiveQty = isNewProduct
+        ? qty
+        : rateUnit === 'UNIT'
+          ? pieceQty > 0
+            ? pieceQty
+            : qty
+          : rateUnit === 'MANN'
+            ? qty / 37.324
+            : qty;
       const amtCents =
         rateCents > 0
           ? Math.round(effectiveQty * (rateCents / 100)) * 100
@@ -2215,7 +2489,10 @@ export class AccountingSystem {
       cleanItems.push({
         stock_item_id: it.stock_item_id ? Number(it.stock_item_id) : null,
         item_name: String(it.item_name ?? 'General Item').trim() || 'General Item',
+        item_detail: String(it.item_detail ?? '').trim(),
+        piece_qty: pieceQty,
         qty,
+        unit: unitStr,
         rate_cents: rateCents,
         rate_unit: rateUnit,
         amount_cents: amtCents,
@@ -2226,8 +2503,10 @@ export class AccountingSystem {
       subtotalCents = Math.round(AccountingSystem.toCents(input.total_override) / 100) * 100;
     }
 
+    const discountCents = Math.min(subtotalCents, discountCentsRaw);
+    const netGoodsCents = Math.max(0, subtotalCents - discountCents);
     const chargesCents = labourCents + cuttingCents;
-    const totalCents = subtotalCents + chargesCents;
+    const totalCents = netGoodsCents + chargesCents;
 
     if (totalCents <= 0) {
       throw new Error('Bill amount must be greater than zero.');
@@ -2239,9 +2518,9 @@ export class AccountingSystem {
     let lines: JournalLineInput[];
     if (isPurchase) {
       const creditCode = partyId ? '2000' : '1000';
-      if (subtotalCents > 0 && chargesCents > 0) {
+      if (netGoodsCents > 0 && chargesCents > 0) {
         lines = [
-          { account_code: '1200', debit: AccountingSystem.centsToFloat(subtotalCents), credit: 0 },
+          { account_code: '1200', debit: AccountingSystem.centsToFloat(netGoodsCents), credit: 0 },
           { account_code: '5400', debit: AccountingSystem.centsToFloat(chargesCents), credit: 0 },
           { account_code: creditCode, debit: 0, credit: AccountingSystem.centsToFloat(totalCents) },
         ];
@@ -2254,15 +2533,21 @@ export class AccountingSystem {
     } else {
       const debitCode = !partyId ? '1000' : '1100';
       lines = [{ account_code: debitCode, debit: AccountingSystem.centsToFloat(totalCents), credit: 0 }];
-      if (subtotalCents > 0 && chargesCents > 0) {
-        lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(subtotalCents) });
+      if (netGoodsCents > 0 && chargesCents > 0) {
+        lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(netGoodsCents) });
         lines.push({ account_code: '4100', debit: 0, credit: AccountingSystem.centsToFloat(chargesCents) });
       } else {
         lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(totalCents) });
       }
     }
 
-    const billLabel = isPurchase ? 'Purchase Bill' : 'Bill';
+    const billLabel = isNewProduct
+      ? isPurchase
+        ? 'New Product Purchase Bill'
+        : 'New Product Sale Bill'
+      : isPurchase
+        ? 'Purchase Bill'
+        : 'Bill';
 
     this.db.run('BEGIN TRANSACTION;');
     try {
@@ -2275,11 +2560,12 @@ export class AccountingSystem {
 
       this.runStmt(
         `INSERT INTO bills
-         (bill_number, bill_type, bill_date, bill_time, party_id, mill_name, vehicle_number, labour_amount_cents, cutting_amount_cents, previous_balance_cents, discount_pct, tax_amount_cents, subtotal_cents, total_cents, notes, journal_entry_id, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
+         (bill_number, bill_type, bill_category, bill_date, bill_time, party_id, mill_name, vehicle_number, labour_amount_cents, cutting_amount_cents, qty_loading_amount_cents, weight_loading_amount_cents, discount_amount_cents, previous_balance_cents, discount_pct, tax_amount_cents, subtotal_cents, total_cents, notes, journal_entry_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
         [
           billNumber,
           billType,
+          billCategory,
           billDate,
           billTime,
           partyId,
@@ -2287,6 +2573,9 @@ export class AccountingSystem {
           vehicleNumber,
           labourCents,
           cuttingCents,
+          qtyLoadingCents,
+          weightLoadingCents,
+          discountCents,
           previousBalanceCents,
           subtotalCents,
           totalCents,
@@ -2300,27 +2589,31 @@ export class AccountingSystem {
 
       for (const item of cleanItems) {
         this.runStmt(
-          `INSERT INTO bill_items (bill_id, stock_item_id, item_name, qty, rate_cents, rate_unit, amount_cents)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO bill_items (bill_id, stock_item_id, item_name, item_detail, piece_qty, qty, unit, rate_cents, rate_unit, amount_cents)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             billId,
             item.stock_item_id,
             item.item_name,
+            item.item_detail,
+            item.piece_qty,
             item.qty,
+            item.unit,
             item.rate_cents,
             item.rate_unit,
             item.amount_cents,
           ],
         );
         if (item.stock_item_id) {
+          const stockDelta = item.qty > 0 ? item.qty : item.piece_qty;
           if (isPurchase) {
             this.runStmt('UPDATE stock_items SET quantity = quantity + ? WHERE id = ?', [
-              item.qty,
+              stockDelta,
               item.stock_item_id,
             ]);
           } else {
             this.runStmt('UPDATE stock_items SET quantity = MAX(0, quantity - ?) WHERE id = ?', [
-              item.qty,
+              stockDelta,
               item.stock_item_id,
             ]);
           }
@@ -2338,7 +2631,7 @@ export class AccountingSystem {
             billTime,
             isPurchase ? 'GOT' : 'GAVE',
             totalCents,
-            `${isPurchase ? 'Purchase Bill' : 'Bill'} No. ${billNumber}`,
+            `${billLabel} No. ${billNumber}`,
             `${isPurchase ? 'PBILL' : 'BILL'}-${billNumber}`,
             je.entry_id,
             cleanItems.length || 1,
@@ -2361,12 +2654,16 @@ export class AccountingSystem {
     input: {
       bill_number?: string;
       bill_type?: 'BILL' | 'COUNTER_SALE' | 'PURCHASE_BILL';
+      bill_category?: BillCategory;
       bill_date?: string;
       party_id?: number | null;
       mill_name?: string;
       vehicle_number?: string;
       labour_amount?: number;
       cutting_amount?: number;
+      qty_loading_amount?: number;
+      weight_loading_amount?: number;
+      discount_amount?: number;
       previous_balance?: number;
       discount_pct?: number;
       tax_amount?: number;
@@ -2375,9 +2672,12 @@ export class AccountingSystem {
       items?: Array<{
         stock_item_id?: number | null;
         item_name: string;
+        item_detail?: string;
+        piece_qty?: number;
         qty: number;
+        unit?: string;
         rate: number;
-        rate_unit?: 'KG' | 'MANN';
+        rate_unit?: 'KG' | 'MANN' | 'UNIT';
         amount?: number;
       }>;
     },
@@ -2386,29 +2686,54 @@ export class AccountingSystem {
       id: number;
       bill_number: string;
       bill_type: 'BILL' | 'COUNTER_SALE' | 'PURCHASE_BILL';
+      bill_category: string | null;
       bill_date: string;
       bill_time: string;
       journal_entry_id: number | null;
-    }>('SELECT id, bill_number, bill_type, bill_date, bill_time, journal_entry_id FROM bills WHERE id = ?', [
+    }>('SELECT id, bill_number, bill_type, bill_category, bill_date, bill_time, journal_entry_id FROM bills WHERE id = ?', [
       billId,
     ]);
     if (!existing) throw new Error(`Bill #${billId} not found.`);
 
-    const oldItems = this.queryAll<{ stock_item_id: number | null; qty: number }>(
-      'SELECT stock_item_id, qty FROM bill_items WHERE bill_id = ?',
+    const oldItems = this.queryAll<{ stock_item_id: number | null; piece_qty: number | null; qty: number }>(
+      'SELECT stock_item_id, piece_qty, qty FROM bill_items WHERE bill_id = ?',
       [billId],
     );
 
     const billType: 'BILL' | 'PURCHASE_BILL' =
       input.bill_type === 'PURCHASE_BILL' ? 'PURCHASE_BILL' : 'BILL';
+    const billCategory: BillCategory =
+      input.bill_category !== undefined
+        ? input.bill_category === 'NEW_PRODUCT'
+          ? 'NEW_PRODUCT'
+          : 'SCRAP'
+        : existing.bill_category === 'NEW_PRODUCT'
+          ? 'NEW_PRODUCT'
+          : 'SCRAP';
     const isPurchase = billType === 'PURCHASE_BILL';
+    const isNewProduct = billCategory === 'NEW_PRODUCT';
     const billDate = (input.bill_date || '').trim() || existing.bill_date;
     const billTime = existing.bill_time || AccountingSystem.nowTime();
     const partyId = input.party_id ? Number(input.party_id) : null;
-    const millName = String(input.mill_name ?? '').trim();
+    const millName = isNewProduct ? '' : String(input.mill_name ?? '').trim();
     const vehicleNumber = String(input.vehicle_number ?? '').trim();
-    const labourCents = Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0));
-    const cuttingCents = Math.max(0, AccountingSystem.toCents(input.cutting_amount ?? 0));
+    const qtyLoadingCents = isNewProduct
+      ? Math.max(0, AccountingSystem.toCents(input.qty_loading_amount ?? 0))
+      : 0;
+    const weightLoadingCents = isNewProduct
+      ? Math.max(0, AccountingSystem.toCents(input.weight_loading_amount ?? 0))
+      : 0;
+    const labourCents = isNewProduct
+      ? qtyLoadingCents + weightLoadingCents > 0
+        ? qtyLoadingCents + weightLoadingCents
+        : Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0))
+      : Math.max(0, AccountingSystem.toCents(input.labour_amount ?? 0));
+    const cuttingCents = isNewProduct
+      ? 0
+      : Math.max(0, AccountingSystem.toCents(input.cutting_amount ?? 0));
+    const discountCentsRaw = isNewProduct
+      ? Math.max(0, Math.round(AccountingSystem.toCents(input.discount_amount ?? 0) / 100) * 100)
+      : 0;
     const previousBalanceCents = Math.round(AccountingSystem.toCents(input.previous_balance ?? 0) / 100) * 100;
     const notes = String(input.notes ?? '').trim();
 
@@ -2424,17 +2749,42 @@ export class AccountingSystem {
     const cleanItems: Array<{
       stock_item_id: number | null;
       item_name: string;
+      item_detail: string;
+      piece_qty: number;
       qty: number;
+      unit: string;
       rate_cents: number;
-      rate_unit: 'KG' | 'MANN';
+      rate_unit: 'KG' | 'MANN' | 'UNIT';
       amount_cents: number;
     }> = [];
 
     for (const it of items) {
-      const qty = Math.max(0.01, Number(it.qty ?? 1) || 1);
+      const pieceQty = isNewProduct ? Math.max(0, Number(it.piece_qty ?? 0) || 0) : 0;
+      const qty = isNewProduct ? Math.max(0, Number(it.qty ?? 0) || 0) : Math.max(0.01, Number(it.qty ?? 1) || 1);
       const rateCents = AccountingSystem.toCents(it.rate ?? 0);
-      const rateUnit: 'KG' | 'MANN' = it.rate_unit === 'MANN' ? 'MANN' : 'KG';
-      const effectiveQty = rateUnit === 'MANN' ? qty / 37.324 : qty;
+      const rateUnit: 'KG' | 'MANN' | 'UNIT' = isNewProduct
+        ? 'KG'
+        : it.rate_unit === 'MANN'
+          ? 'MANN'
+          : it.rate_unit === 'UNIT'
+            ? 'UNIT'
+            : 'KG';
+      const unitStr = isNewProduct
+        ? qty > 0 && pieceQty > 0
+          ? 'Qty+kg'
+          : pieceQty > 0
+            ? 'Qty'
+            : 'kg'
+        : String(it.unit ?? 'kg').trim() || 'kg';
+      const effectiveQty = isNewProduct
+        ? qty
+        : rateUnit === 'UNIT'
+          ? pieceQty > 0
+            ? pieceQty
+            : qty
+          : rateUnit === 'MANN'
+            ? qty / 37.324
+            : qty;
       const amtCents =
         rateCents > 0
           ? Math.round(effectiveQty * (rateCents / 100)) * 100
@@ -2445,7 +2795,10 @@ export class AccountingSystem {
       cleanItems.push({
         stock_item_id: it.stock_item_id ? Number(it.stock_item_id) : null,
         item_name: String(it.item_name ?? 'General Item').trim() || 'General Item',
+        item_detail: String(it.item_detail ?? '').trim(),
+        piece_qty: pieceQty,
         qty,
+        unit: unitStr,
         rate_cents: rateCents,
         rate_unit: rateUnit,
         amount_cents: amtCents,
@@ -2456,8 +2809,10 @@ export class AccountingSystem {
       subtotalCents = Math.round(AccountingSystem.toCents(input.total_override) / 100) * 100;
     }
 
+    const discountCents = Math.min(subtotalCents, discountCentsRaw);
+    const netGoodsCents = Math.max(0, subtotalCents - discountCents);
     const chargesCents = labourCents + cuttingCents;
-    const totalCents = subtotalCents + chargesCents;
+    const totalCents = netGoodsCents + chargesCents;
 
     if (totalCents <= 0) {
       throw new Error('Bill amount must be greater than zero.');
@@ -2468,9 +2823,9 @@ export class AccountingSystem {
     let lines: JournalLineInput[];
     if (isPurchase) {
       const creditCode = partyId ? '2000' : '1000';
-      if (subtotalCents > 0 && chargesCents > 0) {
+      if (netGoodsCents > 0 && chargesCents > 0) {
         lines = [
-          { account_code: '1200', debit: AccountingSystem.centsToFloat(subtotalCents), credit: 0 },
+          { account_code: '1200', debit: AccountingSystem.centsToFloat(netGoodsCents), credit: 0 },
           { account_code: '5400', debit: AccountingSystem.centsToFloat(chargesCents), credit: 0 },
           { account_code: creditCode, debit: 0, credit: AccountingSystem.centsToFloat(totalCents) },
         ];
@@ -2483,29 +2838,36 @@ export class AccountingSystem {
     } else {
       const debitCode = !partyId ? '1000' : '1100';
       lines = [{ account_code: debitCode, debit: AccountingSystem.centsToFloat(totalCents), credit: 0 }];
-      if (subtotalCents > 0 && chargesCents > 0) {
-        lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(subtotalCents) });
+      if (netGoodsCents > 0 && chargesCents > 0) {
+        lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(netGoodsCents) });
         lines.push({ account_code: '4100', debit: 0, credit: AccountingSystem.centsToFloat(chargesCents) });
       } else {
         lines.push({ account_code: '4000', debit: 0, credit: AccountingSystem.centsToFloat(totalCents) });
       }
     }
 
-    const billLabel = isPurchase ? 'Purchase Bill' : 'Bill';
+    const billLabel = isNewProduct
+      ? isPurchase
+        ? 'New Product Purchase Bill'
+        : 'New Product Sale Bill'
+      : isPurchase
+        ? 'Purchase Bill'
+        : 'Bill';
 
     this.db.run('BEGIN TRANSACTION;');
     try {
       // 1. Reverse stock impact of old items
       for (const oldIt of oldItems) {
         if (oldIt.stock_item_id) {
+          const oldDelta = Number(oldIt.qty || 0) > 0 ? Number(oldIt.qty) : Number(oldIt.piece_qty || 0);
           if (existing.bill_type === 'PURCHASE_BILL') {
             this.runStmt('UPDATE stock_items SET quantity = MAX(0, quantity - ?) WHERE id = ?', [
-              Number(oldIt.qty),
+              oldDelta,
               Number(oldIt.stock_item_id),
             ]);
           } else {
             this.runStmt('UPDATE stock_items SET quantity = quantity + ? WHERE id = ?', [
-              Number(oldIt.qty),
+              oldDelta,
               Number(oldIt.stock_item_id),
             ]);
           }
@@ -2530,19 +2892,23 @@ export class AccountingSystem {
 
       this.runStmt(
         `UPDATE bills
-         SET bill_number = ?, bill_type = ?, bill_date = ?, party_id = ?, mill_name = ?, vehicle_number = ?,
-             labour_amount_cents = ?, cutting_amount_cents = ?, previous_balance_cents = ?, discount_pct = 0, tax_amount_cents = 0,
+         SET bill_number = ?, bill_type = ?, bill_category = ?, bill_date = ?, party_id = ?, mill_name = ?, vehicle_number = ?,
+             labour_amount_cents = ?, cutting_amount_cents = ?, qty_loading_amount_cents = ?, weight_loading_amount_cents = ?, discount_amount_cents = ?, previous_balance_cents = ?, discount_pct = 0, tax_amount_cents = 0,
              subtotal_cents = ?, total_cents = ?, notes = ?, journal_entry_id = ?
          WHERE id = ?`,
         [
           billNumber,
           billType,
+          billCategory,
           billDate,
           partyId,
           millName,
           vehicleNumber,
           labourCents,
           cuttingCents,
+          qtyLoadingCents,
+          weightLoadingCents,
+          discountCents,
           previousBalanceCents,
           subtotalCents,
           totalCents,
@@ -2561,27 +2927,31 @@ export class AccountingSystem {
       // 5. Insert new items and apply new stock impact
       for (const item of cleanItems) {
         this.runStmt(
-          `INSERT INTO bill_items (bill_id, stock_item_id, item_name, qty, rate_cents, rate_unit, amount_cents)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO bill_items (bill_id, stock_item_id, item_name, item_detail, piece_qty, qty, unit, rate_cents, rate_unit, amount_cents)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             billId,
             item.stock_item_id,
             item.item_name,
+            item.item_detail,
+            item.piece_qty,
             item.qty,
+            item.unit,
             item.rate_cents,
             item.rate_unit,
             item.amount_cents,
           ],
         );
         if (item.stock_item_id) {
+          const stockDelta = item.qty > 0 ? item.qty : item.piece_qty;
           if (isPurchase) {
             this.runStmt('UPDATE stock_items SET quantity = quantity + ? WHERE id = ?', [
-              item.qty,
+              stockDelta,
               item.stock_item_id,
             ]);
           } else {
             this.runStmt('UPDATE stock_items SET quantity = MAX(0, quantity - ?) WHERE id = ?', [
-              item.qty,
+              stockDelta,
               item.stock_item_id,
             ]);
           }
@@ -2600,7 +2970,7 @@ export class AccountingSystem {
             billTime,
             isPurchase ? 'GOT' : 'GAVE',
             totalCents,
-            `${isPurchase ? 'Purchase Bill' : 'Bill'} No. ${billNumber}`,
+            `${billLabel} No. ${billNumber}`,
             `${isPurchase ? 'PBILL' : 'BILL'}-${billNumber}`,
             je.entry_id,
             cleanItems.length || 1,
@@ -2626,8 +2996,8 @@ export class AccountingSystem {
     }>('SELECT id, bill_type, journal_entry_id FROM bills WHERE id = ?', [billId]);
     if (!existing) throw new Error(`Bill #${billId} not found.`);
 
-    const oldItems = this.queryAll<{ stock_item_id: number | null; qty: number }>(
-      'SELECT stock_item_id, qty FROM bill_items WHERE bill_id = ?',
+    const oldItems = this.queryAll<{ stock_item_id: number | null; piece_qty: number | null; qty: number }>(
+      'SELECT stock_item_id, piece_qty, qty FROM bill_items WHERE bill_id = ?',
       [billId],
     );
 
@@ -2635,14 +3005,15 @@ export class AccountingSystem {
     try {
       for (const oldIt of oldItems) {
         if (oldIt.stock_item_id) {
+          const oldDelta = Number(oldIt.qty || 0) > 0 ? Number(oldIt.qty) : Number(oldIt.piece_qty || 0);
           if (existing.bill_type === 'PURCHASE_BILL') {
             this.runStmt('UPDATE stock_items SET quantity = MAX(0, quantity - ?) WHERE id = ?', [
-              Number(oldIt.qty),
+              oldDelta,
               Number(oldIt.stock_item_id),
             ]);
           } else {
             this.runStmt('UPDATE stock_items SET quantity = quantity + ? WHERE id = ?', [
-              Number(oldIt.qty),
+              oldDelta,
               Number(oldIt.stock_item_id),
             ]);
           }
@@ -2676,6 +3047,7 @@ export class AccountingSystem {
       id: number;
       bill_number: string;
       bill_type: 'BILL' | 'COUNTER_SALE' | 'PURCHASE_BILL';
+      bill_category: string | null;
       bill_date: string;
       bill_time: string;
       party_id: number | null;
@@ -2684,6 +3056,9 @@ export class AccountingSystem {
       vehicle_number: string | null;
       labour_amount_cents: number | null;
       cutting_amount_cents: number | null;
+      qty_loading_amount_cents: number | null;
+      weight_loading_amount_cents: number | null;
+      discount_amount_cents: number | null;
       previous_balance_cents: number | null;
       discount_pct: number;
       tax_amount_cents: number;
@@ -2699,25 +3074,44 @@ export class AccountingSystem {
     `);
 
     return bills.map((b) => {
+      const billCategory: BillCategory =
+        b.bill_category === 'NEW_PRODUCT' ? 'NEW_PRODUCT' : 'SCRAP';
+
       const items = this.queryAll<{
         id: number;
         stock_item_id: number | null;
         item_name: string;
+        item_detail: string | null;
+        piece_qty: number | null;
         qty: number;
+        unit: string | null;
         rate_cents: number;
         rate_unit: string | null;
         amount_cents: number;
       }>('SELECT * FROM bill_items WHERE bill_id = ? ORDER BY id ASC', [b.id]);
 
-      const mappedItems: BillLineItem[] = items.map((i) => ({
-        id: Number(i.id),
-        stock_item_id: i.stock_item_id ? Number(i.stock_item_id) : null,
-        item_name: String(i.item_name),
-        qty: Number(i.qty),
-        rate: AccountingSystem.centsToFloat(Number(i.rate_cents)),
-        rate_unit: i.rate_unit === 'MANN' ? 'MANN' : 'KG',
-        amount: AccountingSystem.centsToFloat(Number(i.amount_cents)),
-      }));
+      const mappedItems: BillLineItem[] = items.map((i) => {
+        const rateUnit: 'KG' | 'MANN' | 'UNIT' =
+          billCategory === 'NEW_PRODUCT'
+            ? 'KG'
+            : i.rate_unit === 'MANN'
+              ? 'MANN'
+              : i.rate_unit === 'UNIT'
+                ? 'UNIT'
+                : 'KG';
+        return {
+          id: Number(i.id),
+          stock_item_id: i.stock_item_id ? Number(i.stock_item_id) : null,
+          item_name: String(i.item_name),
+          item_detail: String(i.item_detail || ''),
+          piece_qty: Number(i.piece_qty ?? 0),
+          qty: Number(i.qty),
+          unit: String(i.unit || (billCategory === 'NEW_PRODUCT' ? 'Qty+kg' : 'kg')),
+          rate: AccountingSystem.centsToFloat(Number(i.rate_cents)),
+          rate_unit: rateUnit,
+          amount: AccountingSystem.centsToFloat(Number(i.amount_cents)),
+        };
+      });
 
       const totalWeight = Number(
         mappedItems.reduce((acc, it) => acc + Number(it.qty || 0), 0).toFixed(3),
@@ -2730,6 +3124,7 @@ export class AccountingSystem {
         id: Number(b.id),
         bill_number: String(b.bill_number),
         bill_type: b.bill_type === 'PURCHASE_BILL' ? 'PURCHASE_BILL' : 'BILL',
+        bill_category: billCategory,
         bill_date: String(b.bill_date),
         bill_time: String(b.bill_time),
         party_id: b.party_id ? Number(b.party_id) : null,
@@ -2738,10 +3133,25 @@ export class AccountingSystem {
           : b.bill_type === 'PURCHASE_BILL'
             ? 'Cash Supplier'
             : 'Cash Sale',
-        mill_name: String(b.mill_name || ''),
+        mill_name: billCategory === 'NEW_PRODUCT' ? '' : String(b.mill_name || ''),
         vehicle_number: String(b.vehicle_number || ''),
         labour_amount: AccountingSystem.centsToFloat(Number(b.labour_amount_cents ?? 0)),
-        cutting_amount: AccountingSystem.centsToFloat(Number(b.cutting_amount_cents ?? 0)),
+        cutting_amount:
+          billCategory === 'NEW_PRODUCT'
+            ? 0
+            : AccountingSystem.centsToFloat(Number(b.cutting_amount_cents ?? 0)),
+        qty_loading_amount:
+          billCategory === 'NEW_PRODUCT'
+            ? AccountingSystem.centsToFloat(Number(b.qty_loading_amount_cents ?? 0))
+            : 0,
+        weight_loading_amount:
+          billCategory === 'NEW_PRODUCT'
+            ? AccountingSystem.centsToFloat(Number(b.weight_loading_amount_cents ?? 0))
+            : 0,
+        discount_amount:
+          billCategory === 'NEW_PRODUCT'
+            ? AccountingSystem.centsToFloat(Number(b.discount_amount_cents ?? 0))
+            : 0,
         previous_balance: previousBalance,
         discount_pct: Number(b.discount_pct),
         tax_amount: AccountingSystem.centsToFloat(Number(b.tax_amount_cents)),

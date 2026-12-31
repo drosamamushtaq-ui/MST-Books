@@ -21,6 +21,7 @@ import { AllTransactionsView } from './components/AllTransactionsView.tsx';
 import { BillBookViews } from './components/BillBookViews.tsx';
 import { CalculatorEntryScreen } from './components/CalculatorEntryScreen.tsx';
 import { ChoiceBottomSheet } from './components/ChoiceBottomSheet.tsx';
+import { CreateNewBillView } from './components/CreateNewBillView.tsx';
 import { DriveBackupView } from './components/DriveBackupView.tsx';
 import { FinancialViews } from './components/FinancialViews.tsx';
 import { makeEmptyNewEntryRow, NewEntryView } from './components/NewEntryView.tsx';
@@ -35,6 +36,7 @@ import { VoiceAssistantPanel } from './components/VoiceAssistantPanel.tsx';
 import type {
   AiExtractedTransaction,
   BatchPartyEntryPayload,
+  BillCategory,
   BusinessProfile,
   ChatTurn,
   DashboardData,
@@ -73,6 +75,7 @@ type ScreenView =
   | 'home'
   | 'party'
   | 'new-entry'
+  | 'create-bill'
   | 'bills'
   | 'stock'
   | 'steel-mills'
@@ -133,7 +136,37 @@ export default function App() {
   const [billEditId, setBillEditId] = useState<number | null>(null);
   const [billViewId, setBillViewId] = useState<number | null>(null);
   const [billCreateType, setBillCreateType] = useState<'BILL' | 'PURCHASE_BILL' | null>(null);
-  const [activeAqtRate, setActiveAqtRate] = useState<number | null>(null);
+  const [billCreateCategory, setBillCreateCategory] = useState<BillCategory | null>(null);
+  const [billCreateAutoSale, setBillCreateAutoSale] = useState<boolean>(false);
+  const [activeAqtRate, setActiveAqtRate] = useState<number | null>(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem('khata_active_aqt_rate');
+        if (raw) {
+          const parsed = Number(raw);
+          if (Number.isFinite(parsed) && parsed > 0) return parsed;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        if (activeAqtRate !== null && activeAqtRate > 0) {
+          window.localStorage.setItem('khata_active_aqt_rate', String(activeAqtRate));
+        } else {
+          window.localStorage.removeItem('khata_active_aqt_rate');
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeAqtRate]);
+
   const [newEntryDraft, setNewEntryDraft] = useState<NewEntryDraftState>(() =>
     loadInitialNewEntryDraft(),
   );
@@ -448,21 +481,30 @@ export default function App() {
       setBillEditId(null);
       setBillViewId(null);
       setBillCreateType(null);
+      setBillCreateCategory(null);
     }
     setScreen(target);
   };
 
   const openEditBillFromAnywhere = (billId: number) => {
     setBillCreateType(null);
+    setBillCreateCategory(null);
+    setBillCreateAutoSale(false);
     setBillViewId(null);
     setBillEditId(billId);
     setScreen('bills');
   };
 
-  const openCreateBillFromHome = (type: 'BILL' | 'PURCHASE_BILL') => {
+  const openCreateBillWithOption = (
+    type: 'BILL' | 'PURCHASE_BILL',
+    category: BillCategory = 'SCRAP',
+    autoSale = false,
+  ) => {
     setBillEditId(null);
     setBillViewId(null);
     setBillCreateType(type);
+    setBillCreateCategory(category);
+    setBillCreateAutoSale(type === 'PURCHASE_BILL' ? autoSale : false);
     setScreen('bills');
   };
 
@@ -472,10 +514,11 @@ export default function App() {
     icon: typeof Users;
     badge?: string;
   }> = [
+    { id: 'create-bill', label: 'Create New Bill', icon: FilePlus2 },
     { id: 'party', label: 'Party', icon: Users },
     { id: 'new-entry', label: 'New Entry', icon: ListPlus },
-    { id: 'stock', label: 'Stock', icon: Package },
     { id: 'bills', label: 'Bills', icon: Receipt },
+    { id: 'stock', label: 'Stock', icon: Package },
     { id: 'steel-mills', label: 'Steel Mills', icon: Factory },
     { id: 'transactions', label: 'All Entries', icon: LayoutGrid },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
@@ -484,9 +527,10 @@ export default function App() {
 
   const sidebarItems: Array<{ id: ScreenView; label: string; icon: typeof Home }> = [
     { id: 'home', label: 'Home Hub', icon: Home },
+    { id: 'create-bill', label: 'Create New Bill', icon: FilePlus2 },
+    { id: 'bills', label: 'Bill Book', icon: Receipt },
     { id: 'party', label: 'Party Khata', icon: Users },
     { id: 'new-entry', label: 'New Entry', icon: ListPlus },
-    { id: 'bills', label: 'Bill Book', icon: Receipt },
     { id: 'steel-mills', label: 'Steel Mills', icon: Factory },
     { id: 'stock', label: 'Stock Book', icon: Package },
     { id: 'transactions', label: 'All Transactions', icon: LayoutGrid },
@@ -770,7 +814,7 @@ export default function App() {
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <button
                         type="button"
-                        onClick={() => openCreateBillFromHome('PURCHASE_BILL')}
+                        onClick={() => openCreateBillWithOption('PURCHASE_BILL', 'SCRAP')}
                         className="w-full p-4 rounded-3xl bg-[#FFF6F2] border border-[#FCE6DC] hover:border-[#EE5A24] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
@@ -789,7 +833,7 @@ export default function App() {
 
                       <button
                         type="button"
-                        onClick={() => openCreateBillFromHome('BILL')}
+                        onClick={() => openCreateBillWithOption('BILL', 'SCRAP')}
                         className="w-full p-4 rounded-3xl bg-[#FFF6F2] border border-[#FCE6DC] hover:border-[#EE5A24] flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-3.5 min-w-0">
@@ -923,6 +967,17 @@ export default function App() {
                 />
               )}
 
+              {/* CREATE NEW BILL */}
+              {screen === 'create-bill' && (
+                <CreateNewBillView
+                  onSelectOption={(billType, billCategory, autoSale) =>
+                    openCreateBillWithOption(billType, billCategory, autoSale)
+                  }
+                  onOpenBillBook={() => navigateTo('bills')}
+                  onBackHome={() => navigateTo('home')}
+                />
+              )}
+
               {/* BILL BOOK */}
               {screen === 'bills' && (
                 <BillBookViews
@@ -937,12 +992,19 @@ export default function App() {
                   initialViewBillId={billViewId}
                   onClearInitialView={() => setBillViewId(null)}
                   initialCreateBillType={billCreateType}
-                  onClearInitialCreate={() => setBillCreateType(null)}
+                  initialCreateBillCategory={billCreateCategory}
+                  initialAutoSale={billCreateAutoSale}
+                  onClearInitialCreate={() => {
+                    setBillCreateType(null);
+                    setBillCreateCategory(null);
+                    setBillCreateAutoSale(false);
+                  }}
                   onBackHome={() => navigateTo('home')}
                   onOpenStockBook={() => navigateTo('stock')}
                   onOpenSteelMills={() => navigateTo('steel-mills')}
                   onCreateBill={async (payload) => {
-                    await apiPost('/api/bills', payload);
+                    const res = await apiPost<{ ok: boolean; bill?: import('./types/accounting.ts').BillView }>('/api/bills', payload);
+                    return res.bill;
                   }}
                   onUpdateBill={async (id, payload) => {
                     await apiPut(`/api/bills/${id}`, payload);
@@ -1071,9 +1133,10 @@ export default function App() {
         <div className="lg:hidden fixed bottom-3 left-3 right-18 z-30 h-14 px-1.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200 shadow-lg flex items-center justify-around no-print">
           {[
             { id: 'home' as ScreenView, label: 'Home', icon: Home },
-            { id: 'party' as ScreenView, label: 'Party', icon: Users },
-            { id: 'new-entry' as ScreenView, label: 'New Entry', icon: ListPlus },
+            { id: 'create-bill' as ScreenView, label: 'New Bill', icon: FilePlus2 },
             { id: 'bills' as ScreenView, label: 'Bills', icon: Receipt },
+            { id: 'party' as ScreenView, label: 'Party', icon: Users },
+            { id: 'new-entry' as ScreenView, label: 'Entry', icon: ListPlus },
             { id: 'transactions' as ScreenView, label: 'Ledger', icon: LayoutGrid },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -1083,12 +1146,12 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={() => navigateTo(tab.id)}
-                className={`flex flex-col items-center justify-center min-w-[44px] px-1 h-11 rounded-full transition-colors cursor-pointer ${
+                className={`flex flex-col items-center justify-center min-w-[42px] px-1 h-11 rounded-full transition-colors cursor-pointer ${
                   active ? 'text-[#D9381E]' : 'text-slate-500 hover:text-slate-800'
                 }`}
               >
                 <Icon className="w-5 h-5" />
-                <span className="text-[10px] font-semibold mt-0.5 leading-none whitespace-nowrap">
+                <span className="text-[9.5px] font-semibold mt-0.5 leading-none whitespace-nowrap">
                   {tab.label}
                 </span>
               </button>
